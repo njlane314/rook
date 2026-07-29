@@ -53,7 +53,7 @@ struct Lesson {
 
 class LessonStore {
   public:
-    void load_directory(const std::filesystem::path& directory);
+    void load_database(const std::filesystem::path& path);
 
     [[nodiscard]] const Lesson* find(std::string_view id) const;
     [[nodiscard]] const Lesson* last_imported_game() const noexcept;

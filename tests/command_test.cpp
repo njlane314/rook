@@ -258,6 +258,12 @@ void test_errors(TestSuite& suite) {
                        "control byte", "reject terminal control bytes");
     suite.expect_error("plan \"line\tbreak\"", "control byte",
                        "reject controls inside quoted prose");
+    std::string raw_c1 = "plan safe";
+    raw_c1.push_back(static_cast<char>(0x9b));
+    suite.expect_error(raw_c1, "control byte",
+                       "reject a raw C1 terminal control");
+    suite.expect_error("plan \"safe\xc2\x9b\"", "control byte",
+                       "reject a UTF-8 encoded C1 terminal control");
 
     const std::vector<std::string_view> no_argument_commands = {
         "help",   "quit",   "exit",   "clear", "lessons", "levels",

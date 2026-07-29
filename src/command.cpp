@@ -1,5 +1,7 @@
 #include "rook/command.hpp"
 
+#include "rook/text.hpp"
+
 #include <algorithm>
 #include <limits>
 #include <utility>
@@ -29,6 +31,10 @@ Tokens tokenise(const std::string_view input) {
     constexpr std::size_t maximum_command_size = 64U * 1'024U;
     if (input.size() > maximum_command_size) {
         throw CommandError("command syntax: input exceeds 64 KiB limit");
+    }
+    if (has_unsafe_utf8(input)) {
+        throw CommandError(
+            "command syntax: invalid UTF-8 or control byte is not permitted");
     }
     Tokens tokens;
     std::string token;

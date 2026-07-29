@@ -1,341 +1,292 @@
 # ROOK
 
-`rook` is a command-driven chess teaching instrument.  The command line is the
-instrument; the small old-school board is its scope.  It is not a chess game,
-an engine front end, or a full-screen terminal interface.
+ROOK is a dependency-free, command-driven chess teaching instrument.  The user
+works only through terminal commands; the board is a separate, self-contained
+SVG which ROOK replaces atomically as the position changes.
 
-The teaching order is deliberate:
+There are no hard-coded learning sessions.  `rook-mine` turns streamed
+grandmaster PGN into a versioned exercise database, the in-tree chess engine
+freezes reproducible analysis into that database, and ROOK materialises its
+runtime exercises from those records.
+
+## PRINCIPLE
+
+ROOK teaches a decision rather than playing a game against the user:
 
 ```text
-observe -> state candidates -> commit -> test -> explain -> transfer -> review
+observe -> record candidates -> commit -> assess -> explain -> retrieve later
 ```
 
-ROOK does not reveal engine judgement before commitment.  A legal but
-educationally evasive move is distinguished from an illegal move, and both are
-distinguished from an objectively weak move.  Curated teaching knowledge and
-engine calculation remain separate.
+Before commitment it exposes legality and neutral observations, but withholds
+move ranking, evaluation, the source continuation, and the principal variation.
+After commitment it reports three separate facts:
 
-## BUILD AND RUN
+```text
+LEGALITY    is the move legal?
+OBJECTIVE   what does the configured engine measure?
+CONCEPT     does it match the frozen exercise evidence?
+```
 
-Requirements are a Unix-like system, GNU Make, Bash, and a C++20 compiler.
-There are no third-party library dependencies.
+## QUICK START
+
+ROOK requires a C++20 compiler, POSIX system calls, and `make`.  It does not
+require Stockfish, a GUI toolkit, an SVG library, a database library, or a
+network connection.
 
 ```sh
+git clone https://github.com/njlane314/rook.git
+cd rook
 make
-make check
 ./scripts/run.sh
 ```
 
-Or run the scripted demonstration:
-
-```sh
-./scripts/demo.sh
-```
-
-An interactive session starts like this:
+At the prompt, start with:
 
 ```text
-ROOK/1.0  //  A COMMAND-DRIVEN CHESS TEACHING INSTRUMENT
-Type 'learn' for guided work, 'lessons' for the catalogue, or 'help'.
-Chess truth is withheld until commitment. ROOK is a teacher, not an opponent.
-
-rook> level beginner
 rook> learn
+rook[beginner/...]> inspect
+rook[beginner/...]> candidate e3g5
+rook[beginner/...]> move e3g5
+rook[beginner/...]> why
 ```
 
-The same command language works through a pipe or as a one-shot invocation:
+`scripts/run.sh` writes the board to `.local/board.svg`.  Open that file in a
+browser or SVG viewer once; a directly opened browser view refreshes itself.
+The SVG has no buttons, input fields, or command channel.  All interaction
+continues in the terminal.
+
+## HOW IT WORKS
+
+```text
+multi-game PGN
+      |
+      v
+  rook-mine ----> legal parser ----> position deduplication
+      |                                   |
+      |                                   v
+      +--------------------------> native analysis
+                                          |
+                                          v
+                                  versioned .rookdb
+                                          |
+                   +----------------------+------------------+
+                   |                                         |
+                   v                                         v
+             runtime exercises                         source metadata
+                   |
+        terminal command -> TutorSession -> ViewModel
+                                          /         \
+                                         v           v
+                                terminal text   standalone SVG
+```
+
+The runtime never mines PGN or invents answer prose.  Each database position
+becomes one generated decision checkpoint.  Its accepted roots come from the
+frozen MultiPV result; its source move, players, event, ratings, game URL,
+continuation frequencies, engine identity, algorithm, depth, node count, node
+limit, corpus source, and licence remain auditable.
+
+The immutable content revision is a hash of the normalised teaching record and
+its analysis provenance.  Changing an evaluation, accepted root, source field,
+or engine configuration therefore changes the revision recorded with learner
+evidence.
+
+## STANDALONE SVG BOARD
+
+The terminal renderer prints the teaching state and question, never a board.
+On every redraw, `SvgBoardRenderer` writes a complete 720 by 856 SVG through a
+same-directory exclusive temporary file, `fsync`, and atomic rename.
 
 ```sh
-rook --one-shot lessons
-printf 'study opening-centre\nmove e2e4\nwhy\nquit\n' | rook --plain
+rook --board board.svg
+rook --board none              # explicitly disable SVG output
 ```
 
-Use `make install PREFIX=/usr/local` to install the executable, engine probe,
-lessons, and manual.  `DESTDIR` is honoured for packaging.
+The SVG contains all 64 squares, coordinates, letter-marked pieces, the last
+move, and an ungraded candidate ghost.  It has accessible `<title>` and `<desc>`
+metadata, no external fonts or images, and masks exercise identity during blind
+review.  A symbolic-link destination is rejected.
 
-## THE BOARD SCOPE
+## NATIVE ENGINE
 
-The board is a compact projection of session state:
+`NativeEngine` is the default analyser and is implemented entirely in this
+repository.  It provides:
 
-```text
-     a  b  c  d  e  f  g  h
-   +------------------------+
- 8 | r  n  b  q  k  b  n  r | 8
- 7 | p  p  p  p  p  p  p  p | 7
- 6 | .  .  .  .  .  .  .  . | 6
- 5 | .  .  .  .  .  .  .  . | 5
- 4 | .  .  .  .  .  .  .  . | 4
- 3 | .  .  .  .  .  .  .  . | 3
- 2 | P  P  P  P  P  P  P  P | 2
- 1 | R  N  B  Q  K  B  N  R | 1
-   +------------------------+
-     a  b  c  d  e  f  g  h
+- complete legal move generation through ROOK's immutable `Position` model;
+- deterministic iterative-deepening negamax with alpha-beta pruning;
+- bounded depth and node counts;
+- MultiPV and restricted-root searches;
+- mate, stalemate, insufficient-material, and automatic 75-move scoring;
+- material, piece-square, mobility, and king-safety evaluation;
+- legal principal variations, cancellation, and typed provenance.
+
+The engine is deliberately small and reproducible, not a claim of Stockfish or
+grandmaster playing strength.  Its default runtime limit is depth 4 and 100,000
+nodes.  Search receives a position rather than full game history, so historical
+repetition and claimable 50-move context are outside its present boundary.
+
+Select an analyser explicitly with:
+
+```sh
+rook --engine native           # default, no external process
+rook --engine none             # legality and frozen evidence only
+rook --engine /path/to/stockfish
 ```
 
-ANSI mode uses a phosphor-like palette and a dim candidate ghost.  `--plain`
-uses an ANSI-free, line-oriented format for scripts and tests.  Elapsed times
-and analysis request identifiers remain real measurements.  `NO_COLOR` and
-`TERM=dumb` are respected.  The renderer owns no lesson, learner, or chess
-state.
+External engines use the existing bounded UCI adapter and timeout.  Engine work
+is asynchronous in an interactive session, and stale results are discarded.
 
-## ABILITY RANGE
+## GRANDMASTER DATA
 
-The grammar never changes with ability.  A level changes disclosure, prompt
-density, analysis depth, and the material selected by `learn`, `practise`, and
-`review`.
-New profiles begin at `beginner`; a recorded level is restored from the event
-stream.
+The repository includes `data/seed.pgn`: three GM-versus-GM games from the
+official Norway Chess 2026 Open Lichess broadcast.  `make` mines and analyses
+that seed into `.build/grandmasters.rookdb`; it does not install or select the
+old hand-authored lesson bundle.
 
-| Level | Default work |
-| --- | --- |
-| `beginner` | one concrete decision, board cues, and a suggested next command |
-| `developing` | plans, candidate moves, routes, and concise explanations |
-| `strong` | mixed themes, calculation traces, timed work, and delayed analysis |
-| `grandmaster` | reproducible research, preparation baselines, and far transfer |
+The data source and derived records are attributed under CC BY-SA 4.0 in
+`data/NOTICE.md`.  The generated seed database currently contains 24 sampled
+decisions across beginner, developing, strong, and grandmaster exercise
+difficulty.  Those labels describe task disclosure and complexity, not the
+players' titles.
 
-The bundled catalogue contains an executable vertical slice for each stage,
-plus near- and far-transfer positions for the opening-centre skill:
+## MINING LICHESS BROADCASTS
 
-```text
-Learn      opening-centre       beginner
-Train      worst-piece          developing
-Compete    legals-mate          strong
-Research   central-break        grandmaster
-Transfer   centre-counter       developing / near
-Transfer   flank-to-centre      strong / far
+The supported default corpus is the official Lichess broadcast archive.
+`rook-mine` reads one uncompressed, multi-game PGN file or standard input,
+processes one game at a time, and quarantines malformed or oversized games.
+
+For a monthly `.pgn.zst` archive, decompression remains an explicit Unix
+pipeline step rather than a linked ROOK dependency:
+
+```sh
+zstd -dc lichess_db_broadcast_2026-06.pgn.zst |
+  rook-mine \
+    --players gm \
+    --min-rating 2500 \
+    --source 'https://database.lichess.org/#broadcasts' \
+    --licence 'https://creativecommons.org/licenses/by-sa/4.0/' \
+    --output grandmasters.rookdb \
+    -
 ```
 
-This is an architecture with no pedagogical ceiling, not a claim that software
-can confer a title.  At expert level ROOK is a private research and performance
-instrument which supports, rather than replaces, a human coach.
+A standard game qualifies when both players have the `GM` title or both ratings
+meet `--min-rating`.  The miner then:
+
+1. parses SAN with the in-tree PGN and chess-rule implementation;
+2. samples the configured ply interval and stride;
+3. deduplicates engine-equivalent positions while preserving draw-clock context;
+4. aggregates observed move frequencies around one concrete source exemplar;
+5. analyses each retained position with the native engine;
+6. freezes the records and provenance into `.rookdb` version 1.
+
+Useful bounds are `--max-games`, `--max-positions`, `--depth`, `--multi-pv`,
+and `--nodes`.  Input lines, individual games, database fields, principal
+variations, record counts, and complete database size are all bounded.  The
+output file is replaced atomically and symbolic-link destinations are rejected.
+
+ROOK does not download archives itself and does not imply that arbitrary PGN is
+redistributable.  Supply accurate `--source` and `--licence` values for any
+other corpus.
 
 ## COMMANDS
 
-The public grammar is small and deterministic:
+The grammar is deliberately small and stable:
 
 ```text
-<verb> [<object>] [<arguments>]
+STUDY
+  lessons                         list generated exercises
+  levels | level <name>           inspect or set disclosure
+  learn [topic]                   open level-appropriate work
+  study <id>                      open one database exercise
+  practise [skill]                train weak evidence
+  review [due|next|skill|game:last]
+  rehearse repertoire:<side>
+  prepare opponent:<id>
+  research position:current
+
+DECIDE
+  show | inspect
+  confidence <0..100>
+  candidate <move> ["reason"]
+  line <move>...
+  compare <move> <move>...
+  move <uci> | plan <answer>
+  hint | why | reveal | source
+  remember | next | prev | skip
+
+INSTRUMENT
+  status | engine | clear | quit
 ```
 
-```text
-lessons                         list the curriculum
-levels                          describe the four disclosure levels
-level <name>                    set beginner through grandmaster
-learn [topic]                   open level-appropriate guided work
-study <id>                      open a named lesson
-practise [skill]                train the weakest retained evidence
-review [due|next|skill|game:last]
-                                retrieve scheduled or imported-game material
-rehearse repertoire:<white|black>
-                                rehearse side-specific opening decisions
-prepare opponent:<id>           establish a blind preparation baseline
-research position:current       inspect post-commit UCI work
-
-show                            redraw the scope
-inspect                         reveal authored position features
-confidence <0..100>             calibrate the next move or plan attempt
-candidate <move> ["reason"]     record a candidate without grading it
-line <moves...>                 record a fully legal calculated variation
-compare <move> <move> [...]     search named candidates after commitment
-move <uci>                      commit a coordinate move
-plan <concept-or-quoted-prose>  commit a strategic plan
-hint                            reveal one additional authored hint
-why                             reveal the causal explanation after success
-reveal                          show the answer without awarding evidence
-source                          show content and analysis provenance
-remember                        mark an explained idea for retrieval
-next | prev | back | skip       navigate checkpoints
-status                          inspect six-dimensional learner evidence
-engine                          inspect the analysis boundary or latest result
-clear | quit | exit
-```
-
-Only `plan` and the optional candidate reason accept quoted prose.  Every other
-argument is an atom, so scripts do not depend on hidden natural-language
-parsing.  Commands are represented by a typed `std::variant` immediately after
-parsing.
-
-## THREE INDEPENDENT ASSESSMENTS
-
-Every committed move is reported along three axes:
-
-```text
-LEGALITY    legal
-OBJECTIVE   analysis pending
-CONCEPT     demonstrated
-```
-
-1. The dependency-free `Position` core establishes legality.
-2. An optional UCI analyser supplies a reproducible evaluation and line for the
-   commitment; comparison or research can add a wider baseline.
-3. The authored checkpoint rubric establishes whether the lesson concept was
-   demonstrated.
-
-The rules core parses all six FEN fields and supports immutable legal
-transitions, UCI, SAN, checks and pins, castling, en passant, promotions,
-checkmate, stalemate, insufficient material, clocks, and move generation.  Its
-tests include standard perft positions through 197,281 start-position nodes
-and 97,862 Kiwipete nodes.
-
-## UCI ANALYSIS
-
-Set a Stockfish-compatible executable with an option or environment variable:
+Commands work interactively, as argument commands, and through ordinary pipes:
 
 ```sh
-rook --engine /path/to/stockfish
-ROOK_ENGINE=/path/to/stockfish ./scripts/run.sh
+rook --one-shot lessons
+printf 'learn\ninspect\nhint\nreveal\nquit\n' | rook --plain
 ```
 
-Analysis is submitted only after a legal move or plan commitment.  A move first
-gets a forced-root search with MultiPV 1, so its score cannot disappear merely
-because it was not among the engine's preferred candidates.  `compare` restarts
-a bounded search over the committed move and every named legal candidate;
-`research position:current` restarts an unrestricted MultiPV search at the
-current level's depth.  All three are asynchronous in a continuing session.
-A one-shot command waits for the bounded request it created and persists the
-result before exit.
+## STATE AND TRUST BOUNDARIES
 
-Requests carry a monotonically increasing identifier, a canonical-position
-hash, exact root set, depth, and MultiPV setting.  Navigation cancels the old
-process and stale results are discarded.  Output records the engine name,
-search settings, scores, and principal variations.  When inspected, that
-reproducible summary is appended to the decision trace and is available after
-session recovery.  Bound-only engine scores are not presented as exact values.
+Learner evidence is an append-only JSONL event stream beside a replaceable TSV
+projection.  Attempts preserve exercise revision, ability, evidence dimension,
+transfer distance, response, hint use, confidence, timing, and decision traces.
+`--state none` makes a session ephemeral.
 
-The shell probe remains useful for diagnosing an engine independently:
+ROOK treats command input, PGN, `.rookdb`, learner state, output paths, and
+external UCI output as untrusted.  The main boundaries include:
+
+- strict legal FEN, SAN, UCI, castling, en passant, and promotion checks;
+- bounded, versioned database parsing with exact metadata and rank invariants;
+- control-byte rejection before terminal output;
+- regular-file and symbolic-link checks;
+- bounded external engine I/O, process groups, cancellation, and timeouts;
+- atomic learner projection, mined database, and SVG replacement.
+
+## BUILD AND TEST
 
 ```sh
-ROOK_ENGINE=/path/to/stockfish ./scripts/engine-probe.sh \
-  'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1' 12
+make                    # rook, rook-mine, probe, and seed database
+make check              # unit, corpus, engine, SVG, shell, style, and smoke
+make sanitise           # ASan and UBSan build plus the complete checks
 ```
 
-An engine establishes chess truth; it does not write hints, infer a
-misconception, or author pedagogy.
+The rule model is covered by perft and special-move tests.  The native engine
+has deterministic, legal-PV, terminal, root-restriction, cancellation, and
+resource-limit tests.  Corpus tests exercise multi-game streaming,
+deduplication, quarantine recovery, round-trip integrity, hostile metadata, and
+depth-zero node-limited fallback.  SVG tests include XML escaping, blind review,
+atomic replacement, and symbolic-link protection.
 
-## LEARNER EVIDENCE AND RECOVERY
-
-Progress defaults to `.local/progress.tsv` under `scripts/run.sh`.  Set
-`ROOK_STATE` or pass `--state`.  `--state none` makes a session ephemeral.
-
-The canonical record is an append-only, versioned JSONL stream beside the
-projection:
-
-```text
-progress.tsv.events.jsonl      canonical attempts, traces, profile, bookmarks
-progress.tsv                   deterministic, human-readable projection
-```
-
-The projection can be rebuilt from events.  A single truncated final record is
-tolerated after an interrupted append; corrupt interior history is rejected.
-Session bookmarks restore the active lesson and checkpoint.  Projection writes
-use a unique temporary file and atomic rename.  To keep startup and replay
-bounded, an individual event is limited to 1 MiB and the canonical stream to
-256 MiB; archive an older stream before that limit is reached.
-
-ROOK never stores one scalar as the learner model.  Each skill retains separate
-evidence for:
-
-```text
-recognition  explanation  calculation  execution  transfer  retention
-```
-
-Attempts also retain the immutable lesson revision, hints, retry assistance,
-time-limit outcome, elapsed time, confidence when supplied, transfer distance,
-and overconfident failures.  Confidence is consumed by one attempted move or
-plan; a retry needs a fresh value.  Successful source work unlocks transfer
-only after the causal explanation has been viewed.  The
-review queue orders due work deterministically by spacing, weakness, evidence
-dimension, and skill name.  Opening a pristine state is read-only; the first
-event creates both the canonical stream and its projection.
-
-## LESSON FILES
-
-Lessons are strict, versioned, dependency-free `.rook` records:
-
-```ini
-[lesson]
-version=1
-revision=opening-centre-r1
-author=ROOK project
-reviewer=ROOK project
-id=opening-centre
-title=The centre is a means, not a trophy
-source=ROOK curriculum v1; introductory opening principles
-ability=beginner
-mode=learn
-topics=opening centre development
-fen=rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1
-moves=e2e4 e7e5
-
-[checkpoint]
-id=claim-space
-skill=opening.central-influence
-evidence=recognition
-transfer=source
-kind=move
-ply=0
-prompt=Choose a first move that fights for the centre and releases pieces.
-accepted=e2e4 d2d4
-hints=Start with a central pawn.|Release a bishop.
-refutation=The move does not satisfy this checkpoint's aim.
-refutation.a2a3=That move spends a tempo without contesting the centre.
-explanation=The central pawn move gains influence while releasing a bishop.
-principle=Use pawn moves to enable pieces.
-```
-
-`version=1`, `revision`, `author`, and `reviewer` are required.  A lesson has
-exactly one source form: an authored `fen` with an optional whitespace-separated
-`moves` line, or a relative `.pgn` sidecar.  PGN import supplies the starting
-position and main line, so `review game:last` opens the most recently loaded
-PGN-backed lesson.  Pipe-separated `accepted` values preserve trimmed
-multiword plan alternatives; whitespace-separated move answers remain
-compatible.
-
-The loader rejects lesson and sidecar symlinks, out-of-tree or absolute PGN
-paths, oversized files, unsupported schemas, duplicate keys and identifiers,
-control characters, bad metadata, malformed PGN, illegal model lines, and
-illegal accepted moves.  Lesson PGN is bounded to 8 MiB and 64 nested
-variations.  Curriculum code does not import terminal or engine code.
-Optional checkpoint limits are also bounded: `time_limit` is 1--86400 seconds
-and `engine_depth` is 1--128.
-
-## SOURCE LAYOUT
-
-```text
-include/rook/       object interfaces and domain value types
-src/                rules, curriculum, learner, analysis, session, rendering
-lessons/            versioned human-authored teaching material
-tests/              framework-free unit, perft, persistence, and CLI tests
-scripts/            build, run, demonstration, and UCI probe
-tools/              hardened C++ UCI probe companion
-man/rook.1          Unix manual page
-docs/DESIGN.md      dependency and teaching design
-```
-
-The code follows the surrounding tools' conventions: a lowercase executable,
-lowercase filenames and commands, `snake_case` functions and objects,
-UpperCamelCase C++ types, trailing underscores for private members, and British
-English (`analyser`, `analyse`, `colour`, `centre`, `catalogue`).  Polymorphism
-is reserved for the genuinely replaceable analysis boundary; ordinary domain
-objects use value semantics and composition.
-
-## UNIX CONTRACT
-
-- Stable results and board projections go to standard output.
-- Invocation and command diagnostics go to standard error.
-- `--plain` removes ANSI control sequences and keeps a stable line-oriented
-  format for filters and tests.
-- Exit 64 denotes command or invocation syntax, 65 illegal chess data, 66
-  missing curriculum material, 69 an unavailable analyser, and 1 a start-up or
-  content failure.
-- `help`, `back`, `quit`, and recovery do not depend on an engine.
-
-Run every gate with:
+## INSTALL
 
 ```sh
-make check
-make sanitise
+make install PREFIX=/usr/local
 ```
 
-See `docs/DESIGN.md` for the design argument and `man rook` for the operational
-reference.
+This installs `rook`, `rook-mine`, `rook-engine-probe`, the generated seed
+database, its data notice, and the manual page.  `DESTDIR` is honoured for
+packaging.  The hard-coded `lessons/` catalogue is not installed.
+
+Runtime paths can be selected with `ROOK_DATABASE`, `ROOK_BOARD`, `ROOK_STATE`,
+and `ROOK_ENGINE`.  Command-line options take precedence.
+
+## REPOSITORY LAYOUT
+
+```text
+include/rook/       public C++ interfaces
+src/                rules, engine, corpus, session, learner, renderers
+tools/rook_mine.cpp streamed corpus builder
+data/seed.pgn       attributed official-broadcast seed
+data/NOTICE.md      corpus source and licence notice
+tests/              dependency-free unit and integration checks
+scripts/            build, run, demo, and engine-probe entry points
+docs/DESIGN.md      architecture and learning contract
+man/rook.1          manual page
+```
+
+## DATA LICENCE
+
+The Lichess broadcast seed and database records derived from it are distributed
+under Creative Commons Attribution-ShareAlike 4.0; see `data/NOTICE.md` for the
+exact source URL and transformation notice.  That notice applies to corpus data
+and does not assert a licence for the independently written ROOK source code.

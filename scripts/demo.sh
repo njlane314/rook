@@ -9,24 +9,24 @@ trap 'rm -rf -- "$ROOK_DEMO_DIR"' EXIT
 
 "$PROJECT_DIR/scripts/build.sh" >/dev/null
 
-"$PROJECT_DIR/.build/rook" \
-  --plain \
-  --lessons "$PROJECT_DIR/lessons" \
-  --state "$ROOK_DEMO_DIR/progress.tsv" <<'COMMANDS'
-lessons
-study opening-centre
-inspect
-candidate e2e4
-move e2e4
-why
-remember
-next
-move b1c3
-hint
-move g1f3
-why
-remember
-status
-engine
-quit
-COMMANDS
+ROOK_DEMO_DATABASE="$PROJECT_DIR/.build/grandmasters.rookdb"
+ROOK_DEMO_ID="$(awk -F '\t' \
+  '$1 == "position" && $15 == "beginner" { print $2; exit }' \
+  "$ROOK_DEMO_DATABASE")"
+ROOK_DEMO_MOVE="$(awk -F '\t' -v id="$ROOK_DEMO_ID" \
+  '$1 == "analysis" && $2 == id && $3 == "1" {
+     split($7, variation, "%20"); print variation[1]; exit
+   }' "$ROOK_DEMO_DATABASE")"
+
+{
+  printf 'lessons\n'
+  printf 'study %s\n' "$ROOK_DEMO_ID"
+  printf 'inspect\n'
+  printf 'candidate %s "calculated before commitment"\n' "$ROOK_DEMO_MOVE"
+  printf 'move %s\n' "$ROOK_DEMO_MOVE"
+  printf 'why\nsource\nengine\nremember\nstatus\nquit\n'
+} | "$PROJECT_DIR/.build/rook" \
+      --plain \
+      --database "$ROOK_DEMO_DATABASE" \
+      --board "$ROOK_DEMO_DIR/board.svg" \
+      --state "$ROOK_DEMO_DIR/progress.tsv"

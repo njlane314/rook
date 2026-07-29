@@ -1,6 +1,7 @@
 #include "rook/analyser.hpp"
 
 #include "rook/position.hpp"
+#include "rook/text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -316,7 +317,7 @@ class EngineProcess final {
                 if (!line.empty() && line.back() == '\r') {
                     line.pop_back();
                 }
-                const bool has_control =
+                const bool has_control = has_unsafe_utf8(line) ||
                     std::any_of(line.begin(), line.end(), [](const char ch) {
                         const auto byte = static_cast<unsigned char>(ch);
                         return byte < 0x20U || byte == 0x7fU;
@@ -681,7 +682,8 @@ UciAnalyser::UciAnalyser(std::string engine_path,
     if (engine_path_.empty()) {
         throw std::invalid_argument("UCI engine path cannot be empty");
     }
-    if (std::any_of(engine_path_.begin(), engine_path_.end(), [](const char ch) {
+    if (has_unsafe_utf8(engine_path_) ||
+        std::any_of(engine_path_.begin(), engine_path_.end(), [](const char ch) {
             const auto byte = static_cast<unsigned char>(ch);
             return byte < 0x20U || byte == 0x7fU;
         })) {

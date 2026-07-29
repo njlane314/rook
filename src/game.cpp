@@ -1,5 +1,7 @@
 #include "rook/game.hpp"
 
+#include "rook/text.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
@@ -1085,11 +1087,13 @@ Game Game::from_pgn(const std::string_view text) {
         if (text.size() > maximum_pgn_size) {
             throw PgnError("PGN input exceeds 8 MiB limit");
         }
-        if (std::any_of(text.begin(), text.end(), [](const char ch) {
+        if (has_unsafe_utf8(text) ||
+            std::any_of(text.begin(), text.end(), [](const char ch) {
                 const auto byte = static_cast<unsigned char>(ch);
                 return (byte < 0x20U && !is_ascii_space(ch)) || byte == 0x7fU;
             })) {
-            throw PgnError("PGN input contains a control byte");
+            throw PgnError(
+                "PGN input contains invalid UTF-8 or a control byte");
         }
         PgnReader reader(text);
         std::vector<PgnTag> parsed_tags = reader.read_tags();

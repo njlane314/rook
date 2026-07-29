@@ -1,5 +1,7 @@
 #include "rook/learner.hpp"
 
+#include "rook/text.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -98,6 +100,10 @@ void validate_identifier(const std::string_view value,
     if (value.size() > maximum_identifier_size) {
         throw std::invalid_argument(std::string(field) + " is too long");
     }
+    if (has_unsafe_utf8(value)) {
+        throw std::invalid_argument(std::string(field) +
+                                    " contains invalid UTF-8 or a control byte");
+    }
     for (const char raw : value) {
         const auto ch = static_cast<unsigned char>(raw);
         if (ch <= 0x20U || ch == 0x7fU) {
@@ -115,6 +121,10 @@ void validate_text(const std::string_view value,
     }
     if (value.size() > maximum_text_size) {
         throw std::invalid_argument(std::string(field) + " is too long");
+    }
+    if (has_unsafe_utf8(value)) {
+        throw std::invalid_argument(std::string(field) +
+                                    " contains invalid UTF-8 or a control byte");
     }
     for (const char raw : value) {
         const auto ch = static_cast<unsigned char>(raw);

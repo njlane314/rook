@@ -3,5 +3,6 @@
 /.local/
 /.rook-progress.tsv
 /.rook-progress.tsv.events.jsonl
+/.rook-board.svg
 /cc*.s
 /cc*.o

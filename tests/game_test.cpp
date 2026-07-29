@@ -505,6 +505,11 @@ void test_malformed_pgn() {
         "invalid PGN FEN");
     CHECK_PGN_ERROR(Game::from_pgn("1. e5 *\n"), "illegal SAN");
     CHECK_PGN_ERROR(Game::from_pgn("1. e4\x1b[2J *\n"), "control byte");
+    std::string raw_c1 = "1. e4 ";
+    raw_c1.push_back(static_cast<char>(0x9b));
+    raw_c1 += " *\n";
+    CHECK_PGN_ERROR(Game::from_pgn(raw_c1), "control byte");
+    CHECK_PGN_ERROR(Game::from_pgn("1. e4 \xc2\x9b *\n"), "control byte");
     CHECK_PGN_ERROR(Game::from_pgn("2. e4 *\n"),
                     "move number does not match");
     CHECK_PGN_ERROR(Game::from_pgn("(1. e4) *\n"),

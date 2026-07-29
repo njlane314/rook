@@ -1,8 +1,11 @@
 #include "rook/analyser.hpp"
 #include "rook/learner.hpp"
 #include "rook/lesson.hpp"
+#include "rook/native_engine.hpp"
 #include "rook/renderer.hpp"
 #include "rook/session.hpp"
+#include "rook/svg_board.hpp"
+#include "rook/text.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -25,7 +28,8 @@ namespace {
 constexpr std::string_view version = "1.0.0";
 
 bool has_control_byte(const std::string_view value) noexcept {
-    return std::any_of(value.begin(), value.end(), [](const char ch) {
+    return rook::has_unsafe_utf8(value) ||
+           std::any_of(value.begin(), value.end(), [](const char ch) {
         const auto byte = static_cast<unsigned char>(ch);
         return byte < 0x20U || byte == 0x7fU;
     });
@@ -37,31 +41,28 @@ void usage(std::ostream& output) {
         << "A command-driven chess teaching instrument. With no command, rook\n"
         << "starts an interactive session; commands remain usable through pipes.\n\n"
         << "options:\n"
-        << "  --lessons DIR       lesson catalogue (default: ./lessons)\n"
+        << "  --database FILE     mined grandmaster exercise database\n"
+        << "  --board FILE        opt-in live standalone SVG\n"
         << "  --state FILE        learner projection; 'none' is ephemeral\n"
-        << "  --engine PATH       Stockfish-compatible UCI analyser\n"
+        << "  --engine ENGINE     'native' (default), 'none', or UCI path\n"
         << "  --engine-timeout S  analysis timeout in seconds (default: 30)\n"
-        << "  --plain             disable colour and ANSI board cells\n"
+        << "  --plain             disable ANSI colour\n"
         << "  --one-shot          run the command and exit\n"
         << "  --version           print the version\n"
         << "  --help              show this help\n\n"
         << "examples:\n"
         << "  rook\n"
         << "  rook --one-shot lessons\n"
-        << "  rook study opening-centre\n"
-        << "  printf 'learn\\ninspect\\nmove e2e4\\nwhy\\nquit\\n' | rook --plain\n";
+        << "  rook --board .rook-board.svg learn\n"
+        << "  printf 'learn\\ninspect\\nhint\\nreveal\\nquit\\n' | rook --plain\n";
 }
 
-std::filesystem::path default_lesson_directory(const char* program) {
-    const std::filesystem::path local = "lessons";
-    if (std::filesystem::is_directory(local)) {
-        return local;
-    }
-
+std::filesystem::path default_database_path(const char* program) {
     std::filesystem::path program_path = program;
     if (program_path.parent_path().empty()) {
+        bool found_program = false;
         if (const char* configured_path = std::getenv("PATH");
-            configured_path != nullptr) {
+            configured_path != nullptr && !has_control_byte(configured_path)) {
             const std::string_view search_path{configured_path};
             std::size_t begin = 0;
             while (begin <= search_path.size()) {
@@ -79,6 +80,7 @@ std::filesystem::path default_lesson_directory(const char* program) {
                                                      candidate_error) &&
                     ::access(candidate.c_str(), X_OK) == 0) {
                     program_path = candidate;
+                    found_program = true;
                     break;
                 }
                 if (end == std::string_view::npos) {
@@ -87,23 +89,27 @@ std::filesystem::path default_lesson_directory(const char* program) {
                 begin = end + 1;
             }
         }
+        if (!found_program) {
+            return {};
+        }
     }
 
     std::error_code error;
     const auto executable =
         std::filesystem::weakly_canonical(program_path, error);
     if (!error) {
-        const auto beside_build = executable.parent_path().parent_path() / "lessons";
-        if (std::filesystem::is_directory(beside_build)) {
+        const auto beside_build =
+            executable.parent_path() / "grandmasters.rookdb";
+        if (std::filesystem::is_regular_file(beside_build)) {
             return beside_build;
         }
         const auto installed = executable.parent_path().parent_path() / "share" /
-                               "rook" / "lessons";
-        if (std::filesystem::is_directory(installed)) {
+                               "rook" / "data" / "grandmasters.rookdb";
+        if (std::filesystem::is_regular_file(installed)) {
             return installed;
         }
     }
-    return local;
+    return {};
 }
 
 std::string quote_command_part(const std::string_view part) {
@@ -147,7 +153,9 @@ int parse_timeout(const std::string_view value) {
 
 void print_reply(const rook::Reply& reply,
                  const rook::TutorSession& session,
-                 const rook::TerminalRenderer& renderer) {
+                 const rook::TerminalRenderer& renderer,
+                 const rook::SvgBoardRenderer& board_renderer,
+                 const std::filesystem::path& board_path) {
     if (reply.clear) {
         renderer.clear(std::cout);
     }
@@ -158,7 +166,15 @@ void print_reply(const rook::Reply& reply,
         std::cerr << diagnostic << '\n';
     }
     if (reply.redraw) {
-        renderer.draw(session.view(), std::cout);
+        const auto view = session.view();
+        if (!board_path.empty() && view.has_lesson) {
+            board_renderer.write(view, board_path);
+        }
+        renderer.draw(view, std::cout);
+        if (!board_path.empty() && view.has_lesson) {
+            std::cout << "BOARD      " << board_path.string()
+                      << "  (standalone SVG; refreshes itself)\n\n";
+        }
     }
 }
 
@@ -166,7 +182,8 @@ void print_reply(const rook::Reply& reply,
 
 int main(const int argc, char** argv) {
     try {
-        auto lesson_directory = default_lesson_directory(argv[0]);
+        auto database_path = default_database_path(argv[0]);
+        std::filesystem::path board_path;
         std::filesystem::path state_path = ".rook-progress.tsv";
         std::string engine_path;
         int engine_timeout = 30;
@@ -175,13 +192,23 @@ int main(const int argc, char** argv) {
         bool end_options = false;
         std::vector<std::string> command_parts;
 
-        if (const char* configured = std::getenv("ROOK_LESSONS");
+        if (const char* configured = std::getenv("ROOK_DATABASE");
             configured != nullptr && *configured != '\0') {
             if (has_control_byte(configured)) {
-                std::cerr << "rook: ROOK_LESSONS contains a control byte\n";
+                std::cerr << "rook: ROOK_DATABASE contains a control byte\n";
                 return 64;
             }
-            lesson_directory = configured;
+            database_path = configured;
+        }
+        if (const char* configured = std::getenv("ROOK_BOARD");
+            configured != nullptr && *configured != '\0') {
+            if (has_control_byte(configured)) {
+                std::cerr << "rook: ROOK_BOARD contains a control byte\n";
+                return 64;
+            }
+            board_path = std::string_view(configured) == "none"
+                             ? std::filesystem::path{}
+                             : std::filesystem::path{configured};
         }
         if (const char* configured = std::getenv("ROOK_STATE");
             configured != nullptr && *configured != '\0') {
@@ -225,8 +252,9 @@ int main(const int argc, char** argv) {
                 continue;
             }
             if (!end_options &&
-                (argument == "--lessons" || argument == "--state" ||
-                 argument == "--engine" || argument == "--engine-timeout")) {
+                (argument == "--database" || argument == "--board" ||
+                 argument == "--state" || argument == "--engine" ||
+                 argument == "--engine-timeout")) {
                 if (index + 1 >= argc) {
                     std::cerr << "rook: " << argument << " requires a value\n";
                     return 64;
@@ -237,8 +265,11 @@ int main(const int argc, char** argv) {
                               << " requires a non-empty value without control bytes\n";
                     return 64;
                 }
-                if (argument == "--lessons") {
-                    lesson_directory = value;
+                if (argument == "--database") {
+                    database_path = value;
+                } else if (argument == "--board") {
+                    board_path = value == "none" ? std::filesystem::path{}
+                                                   : std::filesystem::path{value};
                 } else if (argument == "--state") {
                     state_path = value == "none" ? std::filesystem::path{}
                                                    : std::filesystem::path{value};
@@ -261,12 +292,20 @@ int main(const int argc, char** argv) {
             command_parts.push_back(argument);
         }
 
+        if (database_path.empty()) {
+            throw std::runtime_error(
+                "cannot locate grandmasters.rookdb beside the executable; "
+                "use --database FILE or ROOK_DATABASE");
+        }
+
         rook::LessonStore lesson_store;
-        lesson_store.load_directory(lesson_directory);
+        lesson_store.load_database(database_path);
         rook::LearnerModel learner{state_path};
 
         std::unique_ptr<rook::Analyser> analyser;
-        if (engine_path.empty()) {
+        if (engine_path.empty() || engine_path == "native") {
+            analyser = std::make_unique<rook::NativeEngine>();
+        } else if (engine_path == "none") {
             analyser = std::make_unique<rook::NullAnalyser>();
         } else {
             analyser = std::make_unique<rook::UciAnalyser>(
@@ -284,24 +323,34 @@ int main(const int argc, char** argv) {
         }();
         rook::TerminalRenderer renderer{output_is_terminal && !force_plain &&
                                         !no_colour && !dumb_terminal};
+        rook::SvgBoardRenderer board_renderer;
 
         int final_status = 0;
         if (command_parts.empty()) {
             renderer.banner(std::cout);
             if (session.view().has_lesson) {
                 std::cout << "RECOVERED  previous tutor session\n";
-                renderer.draw(session.view(), std::cout);
+                const auto view = session.view();
+                if (!board_path.empty()) {
+                    board_renderer.write(view, board_path);
+                }
+                renderer.draw(view, std::cout);
+                if (!board_path.empty()) {
+                    std::cout << "BOARD      " << board_path.string()
+                              << "  (standalone SVG; refreshes itself)\n\n";
+                }
             }
         } else {
             const auto reply = session.dispatch(command_text(command_parts));
-            print_reply(reply, session, renderer);
+            print_reply(reply, session, renderer, board_renderer, board_path);
             final_status = reply.exit_code;
             if (one_shot && session.view().analysis_requested) {
                 while (session.view().analysis_pending) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(2));
                 }
                 const auto analysis_reply = session.dispatch("engine");
-                print_reply(analysis_reply, session, renderer);
+                print_reply(analysis_reply, session, renderer, board_renderer,
+                            board_path);
                 if (analysis_reply.exit_code != 0) {
                     final_status = analysis_reply.exit_code;
                 }
@@ -323,7 +372,7 @@ int main(const int argc, char** argv) {
                 break;
             }
             const auto reply = session.dispatch(input);
-            print_reply(reply, session, renderer);
+            print_reply(reply, session, renderer, board_renderer, board_path);
             if (!input_is_terminal && reply.exit_code != 0) {
                 final_status = reply.exit_code;
             }

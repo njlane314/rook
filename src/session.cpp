@@ -1033,7 +1033,7 @@ Reply TutorSession::on(const ResearchCommand& command) {
     }
     if (!analysis_.available()) {
         reply.diagnostics.emplace_back(
-            "rook: no UCI analyser is configured; authored teaching remains available");
+            "rook: analysis is disabled; frozen corpus evidence remains available");
         reply.exit_code = 69;
         return reply;
     }
@@ -1074,7 +1074,7 @@ Reply TutorSession::on(const InspectCommand&) {
     }
     reply.lines.emplace_back("OBSERVATION");
     reply.lines.emplace_back(checkpoint()->context.empty()
-                                 ? "No additional observation is authored."
+                                 ? "No additional corpus observation is stored."
                                  : checkpoint()->context);
     if (policy_.suggest_next_command) {
         reply.lines.emplace_back("NEXT  commit a move or use 'hint'");
@@ -1213,7 +1213,7 @@ Reply TutorSession::on(const HintCommand&) {
         return reply;
     }
     if (hint_level_ >= checkpoint()->hints.size()) {
-        reply.lines.emplace_back("No further authored hints.");
+        reply.lines.emplace_back("No further data-derived hints.");
         return reply;
     }
     reply.lines.emplace_back("HINT " + std::to_string(hint_level_ + 1) + "  " +
@@ -1289,7 +1289,7 @@ Reply TutorSession::on(const SourceCommand&) {
         return reply;
     }
     reply.lines.emplace_back("SOURCE      " + lesson_->source);
-    reply.lines.emplace_back("CONTENT     .rook version " +
+    reply.lines.emplace_back("CONTENT     rookdb version " +
                              std::to_string(lesson_->version));
     reply.lines.emplace_back("REVISION    " + lesson_->revision);
     reply.lines.emplace_back("AUTHOR      " + lesson_->author);
@@ -1300,7 +1300,7 @@ Reply TutorSession::on(const SourceCommand&) {
     if (!preparation_opponent_.empty()) {
         reply.lines.emplace_back("OPPONENT    " + preparation_opponent_);
     }
-    reply.lines.emplace_back("ASSESSMENT  authored rubric / " +
+    reply.lines.emplace_back("ASSESSMENT  frozen native search / " +
                              std::string(evidence_kind_name(checkpoint()->evidence)) +
                              " / transfer:" +
                              std::string(transfer_distance_name(
@@ -1466,7 +1466,8 @@ Reply TutorSession::on(const EngineCommand&) {
         std::string("STATUS       ") +
         (failed ? "failed"
                 : (analysis_.available() ? "available" : "not connected")));
-    reply.lines.emplace_back("TEACHING     versioned authored rubrics");
+    reply.lines.emplace_back(
+        "TEACHING     mined grandmaster decisions + frozen native analysis");
     reply.lines.emplace_back("ADAPTATION   six evidence dimensions + due queue");
     append_analysis(reply);
     return reply;

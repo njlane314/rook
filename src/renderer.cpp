@@ -1,10 +1,8 @@
 #include "rook/renderer.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <iomanip>
-#include <optional>
 #include <ostream>
 #include <string>
 
@@ -25,40 +23,6 @@ std::string progress_bar(const double value) {
     }
     result.push_back(']');
     return result;
-}
-
-bool square_matches(const std::optional<std::string>& move,
-                    const int file,
-                    const int rank) {
-    if (!move.has_value() || move->size() < 4) {
-        return false;
-    }
-    const char file_name = static_cast<char>('a' + file);
-    const char rank_name = static_cast<char>('0' + rank);
-    return ((*move)[0] == file_name && (*move)[1] == rank_name) ||
-           ((*move)[2] == file_name && (*move)[3] == rank_name);
-}
-
-bool candidate_destination(const std::optional<std::string>& move,
-                           const int file,
-                           const int rank) {
-    if (!move.has_value() || move->size() < 4) {
-        return false;
-    }
-    return (*move)[2] == static_cast<char>('a' + file) &&
-           (*move)[3] == static_cast<char>('0' + rank);
-}
-
-char ghost_piece(const ViewModel& view) {
-    if (!view.candidate_move.has_value() || view.candidate_move->size() < 4) {
-        return '?';
-    }
-    try {
-        return view.position.piece_at(
-            std::string_view(*view.candidate_move).substr(0, 2));
-    } catch (const std::exception&) {
-        return '?';
-    }
 }
 
 }  // namespace
@@ -88,46 +52,9 @@ void TerminalRenderer::draw(const ViewModel& view,
         return;
     }
 
-    output << '\n' << colour("38;5;214") << "+-- ROOK // "
+    output << '\n' << colour("38;5;214") << "ROOK // "
            << (view.blind_review ? "blind retrieval" : view.title)
-           << " --+" << colour("0") << '\n';
-    output << "     a  b  c  d  e  f  g  h\n";
-    output << "   +------------------------+\n";
-
-    const char ghost = ghost_piece(view);
-    for (int rank = 8; rank >= 1; --rank) {
-        output << ' ' << rank << " |";
-        for (int file = 0; file < 8; ++file) {
-            char piece = view.position.piece_at(file, rank);
-            const bool ghost_square =
-                candidate_destination(view.candidate_move, file, rank);
-            if (ghost_square) {
-                piece = ansi_ ? ghost : '?';
-            }
-            if (ansi_) {
-                const bool highlighted =
-                    square_matches(view.last_move, file, rank);
-                const bool dark = ((file + rank) % 2) == 0;
-                const auto background = highlighted
-                                            ? "48;5;24"
-                                            : (dark ? "48;5;22" : "48;5;58");
-                const auto foreground = ghost_square
-                                            ? "2;38;5;230"
-                                            : (std::isupper(static_cast<unsigned char>(
-                                                   piece)) != 0
-                                                   ? "38;5;230"
-                                                   : "38;5;16");
-                output << colour(background) << colour(foreground) << ' '
-                       << (piece == '.' ? ' ' : piece) << ' ' << colour("0");
-            } else {
-                output << ' ' << piece << ' ';
-            }
-        }
-        output << "| " << rank << '\n';
-    }
-
-    output << "   +------------------------+\n";
-    output << "     a  b  c  d  e  f  g  h\n\n";
+           << colour("0") << '\n';
     output << colour("38;5;109") << "CHECKPOINT "
            << (view.checkpoint_index + 1) << '/' << view.checkpoint_count
            << "  //  "

@@ -8,24 +8,45 @@
 .Nm
 .Op Ar options
 .Op Ar command
+.Pp
+.Cm rook-mine
+.Op Ar options
+.Ar PGN | -
 .Sh DESCRIPTION
 .Nm
 is a Unix-style chess companion for deliberate study.
-The command line is the primary instrument and a compact ANSI or ASCII board
-is a view of the current teaching state.
+At start-up it loads generated exercises from a versioned
+.Pa .rookdb
+file.
+The command line is the only control interface; terminal output contains the
+teaching state and question, not a chessboard.
 It is not an opponent and does not provide a free-play game loop.
 .Pp
 The learner observes a position, records candidates or a line, commits a move
 or plan, receives separate legality, objective, and concept judgements, reads a
 causal explanation, and later retrieves the idea in review.
-Engine judgement is withheld until commitment.
+Analyser judgement is withheld until commitment.
 .Pp
-A move commitment first receives a forced-root analysis.
+When analysis is enabled, a move commitment first receives a forced-root
+analysis.
 .Cm compare
 searches the committed move and named candidates, while
 .Cm research position:current
 starts an unrestricted level-appropriate search.
 One-shot analysis waits for its bounded request before exit.
+The dependency-free
+.Em NativeEngine
+is used by default.
+An external UCI analyser may replace it, or analysis may be disabled explicitly.
+.Pp
+With
+.Fl -board Ar file ,
+a command which redraws the teaching state also atomically refreshes a
+self-contained SVG at
+.Ar file .
+The SVG is a view only: it has no command controls and is never read as session
+input.
+A directly opened browser view refreshes itself.
 .Pp
 With no
 .Ar command ,
@@ -36,11 +57,15 @@ A command supplied as arguments is performed first; with
 the program then exits.
 .Sh OPTIONS
 .Bl -tag -width Ds
-.It Fl -lessons Ar directory
-Read versioned
-.Pa .rook
-lesson files from
-.Ar directory .
+.It Fl -database Ar file
+Load generated, versioned exercises from
+.Ar file .
+.It Fl -board Ar file
+Atomically refresh a standalone SVG board after terminal commands which redraw
+the current view.
+The value
+.Cm none
+disables SVG output.
 .It Fl -state Ar file
 Use
 .Ar file
@@ -49,14 +74,21 @@ The canonical JSONL event stream is stored beside it.
 The value
 .Cm none
 selects ephemeral state.
-.It Fl -engine Ar path
-Use the Stockfish-compatible UCI executable at
-.Ar path .
+.It Fl -engine Ar engine
+Select
+.Cm native ,
+.Cm none ,
+or a Stockfish-compatible UCI executable path.
+The value
+.Cm none
+disables analysis and leaves objective judgements explicitly unmeasured.
+With no option or environment override, the dependency-free native analyser is
+used.
 .It Fl -engine-timeout Ar seconds
-Set the analysis deadline from 1 to 3600 seconds.
+Set the external UCI analysis deadline from 1 to 3600 seconds.
 The default is 30.
 .It Fl -plain
-Disable colour and ANSI board cells.
+Disable ANSI colour.
 .It Fl -one-shot
 Perform the argument command and exit.
 .It Fl -version
@@ -68,7 +100,7 @@ Print invocation help and exit.
 .Ss Selection and progression
 .Bl -tag -width Ds
 .It Cm lessons
-List lesson identifier, ability, mode, and title.
+List generated exercise identifier, ability, mode, and title.
 .It Cm levels
 Describe beginner, developing, strong, and grandmaster disclosure.
 New profiles begin at beginner.
@@ -78,27 +110,28 @@ Set the disclosure and research level without changing command meanings.
 Open level-appropriate guided work.
 Without a topic this follows the Learn, Train, Compete, and Research vertical
 defaults; a topic selects the closest eligible material.
-.It Cm study Ar lesson
-Open a named lesson.
+.It Cm study Ar exercise
+Open a named database exercise.
 .It Cm practise Op Ar skill
 Open the weakest matching checkpoint.
 .It Cm review Op Cm due | next | game:last | Ar skill
-Retrieve scheduled evidence, or the most recently loaded PGN-backed lesson
+Retrieve scheduled evidence, or the most recently selected game-backed exercise
 with
 .Cm game:last .
 .It Cm rehearse Cm repertoire:white | repertoire:black
-Open a repertoire decision sequence.
+Open a matching repertoire exercise when the database contains one.
 .It Cm prepare Ar opponent:id
-Open a blind competition baseline for later comparison.
+Open a database competition exercise as a blind baseline for the named opponent.
+No opponent dossier is inferred from the identifier.
 .It Cm research Cm position:current
 Start or poll an unrestricted, level-appropriate post-commit MultiPV search.
 .El
 .Ss Reasoning and commitment
 .Bl -tag -width Ds
 .It Cm show
-Redraw the board scope.
+Redraw the terminal teaching state and refresh the separate SVG board.
 .It Cm inspect
-Show the authored observation without a score.
+Show the exercise observation without a score.
 .It Cm confidence Ar 0..100
 Record self-assessed confidence for the next move or plan attempt.
 The value is consumed once, so a retry requires a fresh value.
@@ -107,8 +140,8 @@ Record a legal candidate and optional quoted reason without grading it.
 .It Cm line Ar move ...
 Record a fully legal calculated variation without grading it.
 .It Cm compare Ar move move ...
-After commitment, compare legality and authored concept fit, then search the
-committed move and named legal roots asynchronously.
+After commitment, compare legality and frozen exercise fit, then search the
+committed move and named legal roots asynchronously when analysis is enabled.
 .It Cm move Ar uci
 Commit a coordinate move.
 .It Cm plan Ar concept-or-quoted-prose
@@ -117,14 +150,14 @@ Commit a structured strategic response.
 .Ss Disclosure, navigation, and inspection
 .Bl -tag -width Ds
 .It Cm hint
-Reveal one further authored hint.
+Reveal one further exercise hint.
 .It Cm why
 Show the causal explanation after a successful commitment.
 .It Cm reveal
 Show accepted answers without awarding evidence.
 .It Cm source
-Show lesson schema, immutable revision, author, reviewer, source or PGN,
-rubric dimension, transfer distance, and analyser identity.
+Show database version, immutable exercise revision, players, generator, source,
+game URL, licence, rubric dimension, transfer distance, and analyser identity.
 .It Cm remember
 Mark an explained idea for retrieval; the successful attempt determines its
 due date.
@@ -140,21 +173,84 @@ evidence separately.
 .It Cm engine
 Show analysis availability and the latest post-commit result.
 .It Cm clear
-Clear an ANSI terminal and redraw the current scope.
+Clear an ANSI terminal, redraw the teaching state, and refresh the SVG board.
 .It Cm quit | exit
 Preserve the session bookmark and exit.
 .It Cm help
 Show the command vocabulary.
 .El
+.Sh EXERCISE DATABASES
+The companion command
+.Cm rook-mine
+reads a stream of complete games from one uncompressed, multi-game PGN file or
+from standard input when its input operand is
+.Cm - .
+It does not link a compression library or decompress archives.
+Compressed input belongs in an ordinary Unix pipeline, for example:
+.Bd -literal -offset indent
+$ zstd -dc games.pgn.zst | rook-mine --players gm --output games.rookdb -
+.Ed
+.Pp
+Games qualify when both players carry the GM title or when both ratings meet the
+threshold selected by
+.Fl -min-rating Ar N .
+The miner samples bounded plies, deduplicates equal positions, aggregates
+occurrences and continuations, analyses each retained position with the native
+engine, and freezes the exercises and their provenance into a versioned
+.Pa .rookdb .
+Malformed games are diagnosed on standard error without converting them into
+exercises.
+.Pp
+Common mining options are:
+.Bl -tag -width Ds
+.It Fl -output Ar file
+Write the database to
+.Ar file ;
+the default
+.Cm -
+writes it to standard output.
+.It Fl -source Ar URL
+Record the corpus source.
+.It Fl -licence Ar URL
+Record the corpus licence.
+.It Fl -players Cm gm
+Use the GM-or-rating player policy: accept games in which both players carry
+the GM title or both meet
+.Fl -min-rating .
+.It Fl -min-rating Ar N
+Also accept games in which both players have rating
+.Ar N
+or greater.
+.It Fl -depth Ar N
+Set the native analysis depth used before freezing each exercise.
+.It Fl -multi-pv Ar N
+Retain up to
+.Ar N
+analysed roots per exercise.
+.It Fl -nodes Ar N
+Bound native analysis work per position.
+.El
 .Sh ENVIRONMENT
-.Bl -tag -width ROOK_LESSONS
-.It Ev ROOK_LESSONS
-Default lesson directory.
+.Bl -tag -width ROOK_DATABASE
+.It Ev ROOK_DATABASE
+Default generated exercise database.
+.It Ev ROOK_BOARD
+Path for the atomically refreshed SVG board.
+SVG output is disabled unless this variable or
+.Fl -board
+is supplied.
+The value
+.Cm none
+disables it.
 .It Ev ROOK_STATE
 Default learner projection, or
 .Cm none .
 .It Ev ROOK_ENGINE
-Default UCI analyser executable.
+The value
+.Cm native ,
+.Cm none ,
+or an external UCI analyser executable.
+When unset, the native analyser is used.
 .It Ev ROOK_BUILD_JOBS
 Parallel job count used by the supplied build script.
 .It Ev NO_COLOR
@@ -166,57 +262,69 @@ selects plain rendering.
 .El
 .Sh FILES
 .Bl -tag -width progress.tsv.events.jsonl
-.It Pa .local/progress.tsv
-Default projection used by
-.Pa scripts/run.sh .
+.It Pa .build/grandmasters.rookdb
+Exercise database generated from the source-tree seed by
+.Cm make .
+.It Pa share/rook/data/grandmasters.rookdb
+Installed generated exercise database.
+.It Pa .rook-progress.tsv
+Default learner projection.
 .It Pa progress.tsv.events.jsonl
 Canonical append-only learner, decision-trace, profile, and bookmark events.
-.It Pa lessons/*.rook
-Strict versioned teaching content.
-.It Pa lessons/*.pgn
-Bounded relative PGN sidecars referenced by teaching content.
 .El
 .Sh EXIT STATUS
 .Bl -tag -width 69
 .It 0
 Success.
 .It 1
-Start-up, persistence, engine-process, or lesson-content failure.
+Start-up, persistence, analyser, or database failure.
 .It 64
 Invalid invocation or command grammar.
 .It 65
 Illegal chess input.
 .It 66
-Unknown or unavailable curriculum material.
+Unknown or unavailable exercise material.
 .It 69
-An operation requires an unavailable UCI analyser.
+An operation requires analysis but the analyser was disabled or is unavailable.
 .El
 .Sh EXAMPLES
 Begin guided work:
 .Bd -literal -offset indent
-$ rook
+$ rook --database .build/grandmasters.rookdb
 rook> level beginner
 rook> learn
-rook[beginner/opening-centre/claim-space/observe]> inspect
+rook> inspect
 .Ed
 .Pp
 Run an ANSI-free transcript:
 .Bd -literal -offset indent
-$ printf 'study opening-centre\nmove e2e4\nwhy\nquit\n' | rook --plain
+$ printf 'learn\eninspect\enquit\en' | rook --plain
 .Ed
 .Pp
-Configure Stockfish-compatible analysis:
+Keep a standalone board beside the terminal session:
+.Bd -literal -offset indent
+$ rook --board /tmp/rook-board.svg
+.Ed
+.Pp
+Replace native analysis with Stockfish, or disable analysis:
 .Bd -literal -offset indent
 $ rook --engine /usr/local/bin/stockfish
+$ rook --engine none
+.Ed
+.Pp
+Mine a rating-filtered PGN file:
+.Bd -literal -offset indent
+$ rook-mine --min-rating 2600 --output elite.rookdb elite.pgn
 .Ed
 .Sh DESIGN NOTES
-Rules, authored teaching, and personal adaptation are independent sources of
+Rules, frozen exercises, live analysis, and personal adaptation are independent
+sources of
 intelligence.
-An engine verifies chess claims but never authors pedagogy.
+The miner freezes objective engine evidence; the runtime analyser verifies a
+learner's committed move but does not change the exercise database.
 An aggregate evidence percentage is display-only; six dimensions remain in the
 durable learner model.
 .Pp
-The bundled catalogue is deliberately compact.
 The grandmaster level denotes reproducible research facilities and no
 pedagogical ceiling; it is not a promise of a chess title or a substitute for a
 human coach.

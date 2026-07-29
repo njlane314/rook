@@ -8,7 +8,7 @@ The target moment is not “the user found the engine move”.  It is:
 2. They identify what matters.
 3. They state candidates, a line, or a plan.
 4. They commit before receiving judgement.
-5. They see legality, objective evidence, and lesson fit separately.
+5. They see legality, objective evidence, and exercise fit separately.
 6. A short explanation connects cause to consequence.
 7. The idea returns in a changed position.
 8. Delayed retrieval tests whether it was retained.
@@ -21,7 +21,7 @@ observe --commit--> test --accepted--> explain --> transfer --> schedule
    +--hint/trace------+--refute--> retry
 ```
 
-The UCI analyser is absent from the observation side of the boundary.  Rules
+The analyser is absent from the observation side of the boundary.  Rules
 may establish that a candidate is legal, but no score, ranking, or principal
 variation appears until commitment.
 
@@ -31,22 +31,29 @@ ROOK is a real command-line program, not a full-screen terminal application.
 The board behaves like the scope on an old instrument:
 
 ```text
-typed command -> tutor session -> view model -> board scope
+typed command -> tutor session -> view model -> terminal teaching state
+                                      |
+                                      +---------> standalone SVG board
 ```
 
-It is deliberately small.  ANSI cells use an amber and green phosphor palette;
-plain cells are ASCII without terminal controls.  A last move, candidate ghost, and one
-semantic teaching overlay are enough.  There are no clocks, menus, engine bars,
-badges, or dashboard panels.
+The terminal is the only command interface and contains no chessboard.  The SVG
+is deliberately small: a last move, candidate ghost, and one semantic teaching
+overlay are enough.  There are no clocks, menus, engine bars, badges, input
+controls, or dashboard panels.
 
-The renderer receives a `ViewModel`.  It cannot change a position, lesson,
-attempt, or schedule.  Closing or replacing a view therefore cannot damage a
-session.
+Both renderers receive the same `ViewModel`.  Neither can change a position,
+exercise, attempt, or schedule.  With `--board FILE`, a terminal command which
+redraws the scope also writes one self-contained SVG and atomically replaces
+`FILE`.  A directly opened SVG refreshes itself, but has no command controls and
+is never command input.  Closing, copying, or replacing a view therefore cannot
+damage a session.
 
 ## 3. Dependency direction
 
 ```text
-                         +----------------+
+PGN stream -> rook-mine -> versioned .rookdb
+                              |
+                         +----v-----------+
 commands -> TutorSession | curriculum     |
                          | learner model  |
                          | legal Position |
@@ -55,21 +62,23 @@ commands -> TutorSession | curriculum     |
                          AnalysisWorker
                                  |
                          Analyser interface
-                                 |
-                           UCI process
+                           /      |       \
+                NativeEngine   UCI process   none
 
 TutorSession -> ViewModel -> TerminalRenderer
+                           -> SvgBoardRenderer -> atomic file
 ```
 
 The constraints matter more than the boxes:
 
-- Curriculum does not import terminal code.
+- The runtime curriculum is derived exclusively from `.rookdb`; it does not
+  import terminal code.
 - Learner state does not import engine code.
 - The legal position has no lesson or rendering concepts.
 - Session handlers return replies and view state; they never print.
 - Only the analysis port is polymorphic.  Domain objects use value semantics.
-- The composition root in `main.cpp` owns paths, streams, environment, and
-  process selection.
+- The composition root in `main.cpp` owns database, state, board, streams,
+  environment, and analyser selection.
 
 `CommandParser` turns input into a typed `std::variant`.  No command remains an
 unstructured string after parsing.
@@ -83,8 +92,10 @@ Position          immutable board and complete rule metadata
 Move              validated UCI/SAN transition
 Game              position history, annotations, result, and draw state
 Variation         a branch beginning from a particular position
-Lesson            ordered strategic narrative and provenance
-Checkpoint        one prompt and its assessment rubric
+CorpusDatabase    versioned frozen exercises and provenance
+CorpusPosition    one deduplicated position and its observed continuations
+Lesson            runtime teaching view materialised from a corpus position
+Checkpoint        one generated prompt and its frozen assessment rubric
 Attempt           one committed response with context
 DecisionTrace     candidate, line, hint, or explanation evidence
 SkillState        six independent evidence dimensions
@@ -106,17 +117,22 @@ underscores for private members.  Public language is British English.
 fields and implements legal immutable transitions, check and pin filtering,
 castling, en passant, promotion, SAN, checkmate, stalemate, material draws, and
 perft.  A move that jumps through a piece or leaves its king in check never
-reaches a lesson rubric.
+reaches an exercise rubric.
 
-A UCI engine supplies evidence which rules alone cannot:
+The dependency-free `NativeEngine` is the default analyser.  It supplies
+evidence which rules alone cannot:
 
 - candidate ranking and MultiPV;
 - tactical refutations;
 - evaluation and mating distance;
-- reproducible depth and engine identity.
+- reproducible depth, node limit, and engine identity.
 
-The conversation is ordered; restricted searches append their root set at the
-end of the `go` command:
+`--engine PATH` substitutes a Stockfish-compatible UCI process.  `--engine
+none` substitutes the null analyser and leaves objective strength explicitly
+unmeasured; teaching and legality continue to work.
+
+For an external analyser the conversation is ordered; restricted searches
+append their root set at the end of the `go` command:
 
 ```text
 uci
@@ -127,32 +143,47 @@ go depth <n> [searchmoves <move>...]
 ```
 
 Every request has a monotonically increasing identifier and a position hash.
-The worker is asynchronous; navigation cancels the current process group and
-invalidates its identifier.  A late or mismatched result is discarded.
-The first search scores exactly the committed move.  `compare` searches the
-commitment plus the named legal candidates with one exact line per root;
-`research` uses an unrestricted level-appropriate MultiPV search.  Lower- and
-upper-bound scores are discarded rather than displayed as exact evaluations.
+The worker is asynchronous; navigation invalidates its identifier and, for an
+external analyser, cancels the current process group.  A late or mismatched
+result is discarded.
+When analysis is enabled, the first search scores exactly the committed move.
+`compare` searches the commitment plus the named legal candidates with one
+exact line per root; `research` uses an unrestricted level-appropriate MultiPV
+search.  Lower- and upper-bound scores are discarded rather than displayed as
+exact evaluations.
 
-### 5.2 Teaching knowledge
+### 5.2 Corpus and teaching knowledge
 
-Versioned `.rook` content supplies what a search cannot:
+The runtime loads one generated, versioned `.rookdb`.  Each record freezes a
+canonical position, observed continuation frequencies, game provenance,
+ability, source and licence metadata, and bounded analysis lines.  Runtime
+`Lesson` and `Checkpoint` values are views over those records; the database is
+the sole runtime curriculum input.
 
-- why a position matters;
-- the lesson's intended competency;
-- graduated hints;
-- response-specific misconceptions;
-- a concise refutation and causal explanation;
-- the principle which should transfer;
-- provenance, ability, mode, time context, and search depth.
+`rook-mine` builds the database from a multi-game, uncompressed PGN file or
+standard input.  Compression remains a Unix pipeline concern:
 
-Schema version 1 requires an immutable content revision, author, and reviewer.
-A lesson uses either an authored FEN/model line or a safe relative PGN
-sidecar; imported PGN supplies the same canonical position and move interfaces
-as authored lines.  The loader is strict.  It rejects duplicate keys, control
-sequences, symlinks, out-of-tree paths, oversized files, unsupported schemas,
-bad identifiers, invalid FEN or PGN, illegal model lines, and illegal accepted
-moves.  The analyser never authors these fields.
+```sh
+zstd -dc games.pgn.zst | rook-mine --players gm --output games.rookdb -
+```
+
+A game qualifies when both players carry the GM title or both meet the
+`--min-rating` threshold.  The miner samples bounded plies, deduplicates equal
+engine positions while retaining halfmove draw context, accumulates
+continuation frequencies around one source exemplar, analyses each retained
+position with `NativeEngine`, and freezes the result as an exercise.  Search
+identity, algorithm, requested and completed depth, MultiPV, node count, node
+limit, and limit status are persisted.  The runtime does not mine, analyse, or
+rewrite its database.
+
+The learner-facing content revision hashes the normalised position, source,
+licence, exemplar, frequencies, search provenance, and analysis lines.  A
+change to frozen teaching evidence therefore creates a distinct revision.
+
+The loader is strict and bounded.  It rejects a missing or unsupported header,
+unknown or malformed records, duplicate identifiers, oversized input, invalid
+escaped fields, invalid FEN, illegal continuations, and invalid frozen lines.
+The database must be a plain regular file.
 
 ### 5.3 Personal adaptation
 
@@ -162,10 +193,10 @@ The learner model consumes append-only versioned events.  An attempt records:
 {
   "v": 4,
   "kind": "attempt",
-  "lesson": "opening-centre",
-  "checkpoint": "develop-with-tempo",
-  "content_revision": "opening-centre-r1",
-  "skill": "opening.development",
+  "lesson": "gm-86f7c8f32e2c9d40",
+  "checkpoint": "decision",
+  "content_revision": "rookdb-v1-6df1098eb130bc29",
+  "skill": "corpus.development",
   "evidence": "execution",
   "transfer": "near",
   "response": "g1f3",
@@ -205,13 +236,13 @@ Hints, retry assistance, elapsed time, confidence, and transfer distance change
 the relevant dimension.  A successful source-position answer cannot stand in
 for far transfer or delayed retention.
 Confidence belongs to exactly one attempted move or plan and must be restated
-for a retry.  Transfer progression also requires the authored causal
+for a retry.  Transfer progression also requires the recorded causal
 explanation, not success alone.
 
 The review queue is deterministic.  Due work precedes future work; ties use due
 time, weakest evidence, overall evidence, and stable skill name.  This makes a
-session auditable and reproducible.  Selection remains coherent: one lesson is
-finished before an unrelated mathematically attractive item is introduced.
+session auditable and reproducible.  Selection remains coherent: one exercise
+is finished before an unrelated mathematically attractive item is introduced.
 
 ## 7. Assessment has three answers
 
@@ -221,7 +252,8 @@ Every move checkpoint reports:
 2. **What objective evidence follows?** — after commitment, the configured
    analyser supplies an exact score and line for that move, or leaves it
    explicitly unmeasured.  Comparison and research supply broader baselines.
-3. **Does it demonstrate this concept?** — answered by the authored rubric.
+3. **Does it demonstrate this concept?** — answered by the frozen exercise
+   rubric.
 
 A move can be legal and sound while avoiding the intended exercise.  Another
 can demonstrate the right strategic idea without being the engine's first
@@ -240,7 +272,7 @@ disclosure changes defaults:
 | --- | --- |
 | Beginner | board, one prompt, concrete observation, suggested command |
 | Developing | plans, candidates, routes, hints, concise explanations |
-| Strong | mixed themes, legal calculation trees, timed execution, delayed UCI |
+| Strong | mixed themes, legal calculation trees, timed execution, delayed analysis |
 | Grandmaster | hypotheses, reproducible searches, preparation and far transfer |
 
 A pristine profile starts at Beginner.  Bare `learn` follows the vertical
@@ -280,25 +312,30 @@ inspect      lessons levels level status help
 
 Free prose is accepted only where the grammar says so and must survive an
 ordinary shell's quoting rules.  Bad invocation is a diagnostic on standard
-error with exit 64.  Stable results and the board go to standard output.
+error with exit 64.  Stable teaching text goes to standard output; a configured
+SVG is refreshed only when a command redraws that view.
 
-`help`, `back`, `quit`, and bookmark recovery work without an engine.  Ordinary
-commands do no engine I/O and should complete well inside 100 ms.
+`help`, `back`, `quit`, and bookmark recovery work with any analyser selection.
+Observation-side commands do no analyser work and should complete well inside
+100 ms.
 
 ## 10. Trust boundaries
 
-ROOK treats lesson files, event files, command input, FEN, PGN, and engine output
-as untrusted data.
+ROOK treats the exercise database, learner events, command input, mining PGN,
+FEN, external analyser output, and output paths as untrusted data.
 
-- Lesson text cannot contain terminal control bytes.
+- The `.rookdb` header and records are versioned, bounded, and validated before
+  they become runtime exercises.
 - Decoded learner response and bookmark text cannot contain C0 or DEL bytes.
-- Lesson PGN paths are relative, confined to the lesson directory, and cannot
-  traverse symlinks; PGN input and variation depth are bounded.
+- `rook-mine` bounds each PGN game and input line and accepts uncompressed data;
+  decompression is explicit in the calling pipeline.
 - The UCI adapter accepts only canonical `Position` FEN and bounded commands.
-- Engine processes have bounded I/O, timeouts, their own process group, and
-  stale-result rejection.
+- External analyser processes have bounded I/O, timeouts, their own process
+  group, and stale-result rejection.
 - Event counters saturate rather than overflow.
 - Projection replacement uses a unique temporary file and atomic rename.
+- SVG replacement uses a same-directory temporary file, flush, and atomic
+  rename; a symbolic-link destination is rejected.
 - One incomplete tail event is recoverable; earlier malformed history is an
   error.
 - Plain output contains no escape sequences and uses a stable line structure;
@@ -316,9 +353,10 @@ an opponent.
 - canonical rules and perft tests;
 - SAN/FEN/special-move tests;
 - learner event replay, recovery, saturation, and scheduling tests;
-- strict lesson and provenance tests;
-- asynchronous fake-UCI tests;
+- strict `.rookdb`, streaming PGN, deduplication, and provenance tests;
+- deterministic native-analysis and asynchronous fake-UCI tests;
 - game/PGN and draw-history tests;
+- standalone SVG, escaping, and atomic-replacement tests;
 - scripted command-line transcripts;
 - British-English and naming checks;
 - manual-page lint when `mandoc` is available.
@@ -334,12 +372,12 @@ recurring error when the concept returns later in a serious position?
 The architecture deliberately leaves room for richer content rather than more
 interface chrome:
 
-1. Larger coach-reviewed lesson and annotated-game catalogues.
-2. Repertoire and opponent repositories built from imported PGN.
+1. Larger licensed and coach-reviewed `.rookdb` catalogues.
+2. Repertoire and opponent databases built by specialised stream filters.
 3. Near- and far-transfer generation validated by a coach.
-4. A detachable view-only bitmap scope over a Unix-domain socket.
-5. A SQLite projection for large research libraries while retaining JSONL
-   export and replay.
+4. Further detachable, view-only renderers over the same `ViewModel`.
+5. An indexed projection for large research libraries while retaining the
+   versioned interchange database.
 
 None of these changes should move state into a renderer, reveal an engine before
 commitment, or change the meaning of an existing command.
