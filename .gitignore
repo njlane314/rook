@@ -1,0 +1,7 @@
+/build/
+/.build/
+/.local/
+/.rook-progress.tsv
+/.rook-progress.tsv.events.jsonl
+/cc*.s
+/cc*.o

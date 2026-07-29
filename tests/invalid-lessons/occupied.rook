@@ -1,0 +1,27 @@
+[lesson]
+version=1
+revision=invalid-occupied-square-r1
+author=ROOK tests
+reviewer=ROOK tests
+id=invalid-occupied-square
+title=Invalid fixture
+source=Test fixture
+ability=beginner
+mode=learn
+topics=test
+fen=rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1
+moves=b1d2
+
+[checkpoint]
+id=invalid
+skill=test.invalid
+evidence=execution
+transfer=source
+kind=move
+ply=0
+prompt=This file must fail validation.
+accepted=b1d2
+hints=It is invalid.
+refutation=It is invalid.
+explanation=It is invalid.
+principle=Validate lesson content.

@@ -1,0 +1,222 @@
+.Dd July 29, 2026
+.Dt ROOK 1
+.Os
+.Sh NAME
+.Nm rook
+.Nd command-driven chess teaching instrument
+.Sh SYNOPSIS
+.Nm
+.Op Ar options
+.Op Ar command
+.Sh DESCRIPTION
+.Nm
+is a Unix-style chess companion for deliberate study.
+The command line is the primary instrument and a compact ANSI or ASCII board
+is a view of the current teaching state.
+It is not an opponent and does not provide a free-play game loop.
+.Pp
+The learner observes a position, records candidates or a line, commits a move
+or plan, receives separate legality, objective, and concept judgements, reads a
+causal explanation, and later retrieves the idea in review.
+Engine judgement is withheld until commitment.
+.Pp
+A move commitment first receives a forced-root analysis.
+.Cm compare
+searches the committed move and named candidates, while
+.Cm research position:current
+starts an unrestricted level-appropriate search.
+One-shot analysis waits for its bounded request before exit.
+.Pp
+With no
+.Ar command ,
+.Nm
+reads commands interactively or from standard input.
+A command supplied as arguments is performed first; with
+.Fl -one-shot
+the program then exits.
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl -lessons Ar directory
+Read versioned
+.Pa .rook
+lesson files from
+.Ar directory .
+.It Fl -state Ar file
+Use
+.Ar file
+as the learner projection.
+The canonical JSONL event stream is stored beside it.
+The value
+.Cm none
+selects ephemeral state.
+.It Fl -engine Ar path
+Use the Stockfish-compatible UCI executable at
+.Ar path .
+.It Fl -engine-timeout Ar seconds
+Set the analysis deadline from 1 to 3600 seconds.
+The default is 30.
+.It Fl -plain
+Disable colour and ANSI board cells.
+.It Fl -one-shot
+Perform the argument command and exit.
+.It Fl -version
+Print the program version and exit.
+.It Fl -help
+Print invocation help and exit.
+.El
+.Sh COMMANDS
+.Ss Selection and progression
+.Bl -tag -width Ds
+.It Cm lessons
+List lesson identifier, ability, mode, and title.
+.It Cm levels
+Describe beginner, developing, strong, and grandmaster disclosure.
+New profiles begin at beginner.
+.It Cm level Ar name
+Set the disclosure and research level without changing command meanings.
+.It Cm learn Op Ar topic
+Open level-appropriate guided work.
+Without a topic this follows the Learn, Train, Compete, and Research vertical
+defaults; a topic selects the closest eligible material.
+.It Cm study Ar lesson
+Open a named lesson.
+.It Cm practise Op Ar skill
+Open the weakest matching checkpoint.
+.It Cm review Op Cm due | next | game:last | Ar skill
+Retrieve scheduled evidence, or the most recently loaded PGN-backed lesson
+with
+.Cm game:last .
+.It Cm rehearse Cm repertoire:white | repertoire:black
+Open a repertoire decision sequence.
+.It Cm prepare Ar opponent:id
+Open a blind competition baseline for later comparison.
+.It Cm research Cm position:current
+Start or poll an unrestricted, level-appropriate post-commit MultiPV search.
+.El
+.Ss Reasoning and commitment
+.Bl -tag -width Ds
+.It Cm show
+Redraw the board scope.
+.It Cm inspect
+Show the authored observation without a score.
+.It Cm confidence Ar 0..100
+Record self-assessed confidence for the next move or plan attempt.
+The value is consumed once, so a retry requires a fresh value.
+.It Cm candidate Ar move Op Qo Ar reason Qc
+Record a legal candidate and optional quoted reason without grading it.
+.It Cm line Ar move ...
+Record a fully legal calculated variation without grading it.
+.It Cm compare Ar move move ...
+After commitment, compare legality and authored concept fit, then search the
+committed move and named legal roots asynchronously.
+.It Cm move Ar uci
+Commit a coordinate move.
+.It Cm plan Ar concept-or-quoted-prose
+Commit a structured strategic response.
+.El
+.Ss Disclosure, navigation, and inspection
+.Bl -tag -width Ds
+.It Cm hint
+Reveal one further authored hint.
+.It Cm why
+Show the causal explanation after a successful commitment.
+.It Cm reveal
+Show accepted answers without awarding evidence.
+.It Cm source
+Show lesson schema, immutable revision, author, reviewer, source or PGN,
+rubric dimension, transfer distance, and analyser identity.
+.It Cm remember
+Mark an explained idea for retrieval; the successful attempt determines its
+due date.
+.It Cm next
+Advance after explanation or reveal.
+.It Cm prev | back
+Return to the preceding checkpoint.
+.It Cm skip
+Advance while retaining failed evidence.
+.It Cm status
+Show recognition, explanation, calculation, execution, transfer, and retention
+evidence separately.
+.It Cm engine
+Show analysis availability and the latest post-commit result.
+.It Cm clear
+Clear an ANSI terminal and redraw the current scope.
+.It Cm quit | exit
+Preserve the session bookmark and exit.
+.It Cm help
+Show the command vocabulary.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width ROOK_LESSONS
+.It Ev ROOK_LESSONS
+Default lesson directory.
+.It Ev ROOK_STATE
+Default learner projection, or
+.Cm none .
+.It Ev ROOK_ENGINE
+Default UCI analyser executable.
+.It Ev ROOK_BUILD_JOBS
+Parallel job count used by the supplied build script.
+.It Ev NO_COLOR
+Disable ANSI colour when present.
+.It Ev TERM
+The value
+.Cm dumb
+selects plain rendering.
+.El
+.Sh FILES
+.Bl -tag -width progress.tsv.events.jsonl
+.It Pa .local/progress.tsv
+Default projection used by
+.Pa scripts/run.sh .
+.It Pa progress.tsv.events.jsonl
+Canonical append-only learner, decision-trace, profile, and bookmark events.
+.It Pa lessons/*.rook
+Strict versioned teaching content.
+.It Pa lessons/*.pgn
+Bounded relative PGN sidecars referenced by teaching content.
+.El
+.Sh EXIT STATUS
+.Bl -tag -width 69
+.It 0
+Success.
+.It 1
+Start-up, persistence, engine-process, or lesson-content failure.
+.It 64
+Invalid invocation or command grammar.
+.It 65
+Illegal chess input.
+.It 66
+Unknown or unavailable curriculum material.
+.It 69
+An operation requires an unavailable UCI analyser.
+.El
+.Sh EXAMPLES
+Begin guided work:
+.Bd -literal -offset indent
+$ rook
+rook> level beginner
+rook> learn
+rook[beginner/opening-centre/claim-space/observe]> inspect
+.Ed
+.Pp
+Run an ANSI-free transcript:
+.Bd -literal -offset indent
+$ printf 'study opening-centre\nmove e2e4\nwhy\nquit\n' | rook --plain
+.Ed
+.Pp
+Configure Stockfish-compatible analysis:
+.Bd -literal -offset indent
+$ rook --engine /usr/local/bin/stockfish
+.Ed
+.Sh DESIGN NOTES
+Rules, authored teaching, and personal adaptation are independent sources of
+intelligence.
+An engine verifies chess claims but never authors pedagogy.
+An aggregate evidence percentage is display-only; six dimensions remain in the
+durable learner model.
+.Pp
+The bundled catalogue is deliberately compact.
+The grandmaster level denotes reproducible research facilities and no
+pedagogical ceiling; it is not a promise of a chess title or a substitute for a
+human coach.

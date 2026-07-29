@@ -1,0 +1,78 @@
+# A deliberately small, human-authored lesson pack.
+
+[lesson]
+version=1
+revision=opening-centre-r1
+author=ROOK project
+reviewer=ROOK project
+id=opening-centre
+title=The centre is a means, not a trophy
+subtitle=Four decisions from the opening position; no evaluation bar.
+source=ROOK curriculum v1; introductory opening principles
+ability=beginner
+mode=learn
+topics=opening centre development king-safety repertoire-white
+fen=rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1
+moves=e2e4 e7e5 g1f3 b8c6 f1c4 g8f6
+
+[checkpoint]
+id=claim-space
+skill=opening.central-influence
+evidence=recognition
+transfer=source
+kind=move
+ply=0
+prompt=Choose a first move that fights for the centre and releases pieces.
+context=The e- and d-pawns can claim central influence while opening lines for bishops and the queen.
+accepted=e2e4 d2d4
+hints=Start with one of the two central pawns.|A two-square pawn move can release a bishop immediately.
+refutation=That may be playable, but it does not directly satisfy this lesson's aim: central influence plus development.
+refutation.a2a3=That pawn move spends a tempo without contesting a central square or releasing a bishop.
+explanation=1.e4 and 1.d4 occupy or control central squares while opening a line for a bishop. The point is not to own the centre permanently; it is to give the pieces useful work.
+principle=Use pawn moves to enable pieces, not as isolated claims of territory.
+
+[checkpoint]
+id=develop-with-tempo
+skill=opening.development
+evidence=execution
+transfer=near
+kind=move
+ply=2
+prompt=Black has answered in the centre. Develop a piece while attacking e5.
+context=White can improve a kingside piece, create a concrete threat, and move closer to castling in one move.
+accepted=g1f3
+hints=Look for a knight move.|Which white knight can attack e5?
+refutation=The move may be legal, but it misses the chance to develop with tempo against the e5 pawn.
+refutation.b1c3=Nc3 develops, but unlike Nf3 it does not make Black answer the pressure on e5.
+explanation=Nf3 develops the kingside knight, attacks e5, and clears a castling square. Strong opening moves often satisfy several quiet requirements at once.
+principle=Prefer development that changes the opponent's obligations.
+
+[checkpoint]
+id=prepare-castling
+skill=opening.king-safety
+evidence=transfer
+transfer=near
+kind=move
+ply=4
+prompt=Develop a bishop so that White can castle and pressure Black's position.
+context=Both light-squared bishop moves to b5 and c4 develop, prepare castling, and create a meaningful question.
+accepted=f1c4 f1b5
+hints=The king cannot castle while the f1 bishop remains home.|Choose between pressure on f7 and pressure on the c6 knight.
+refutation=The move does not solve the immediate coordination problem: the f1 bishop still blocks castling.
+explanation=Bc4 and Bb5 are both principled. The lesson is not a single engine move; it is recognising that development, king safety, and pressure can be served together.
+principle=Strategic principles select candidate moves; calculation chooses between them.
+
+[checkpoint]
+id=state-the-plan
+skill=opening.plan-formation
+evidence=explanation
+transfer=far
+kind=plan
+ply=6
+prompt=Name White's immediate strategic priority before beginning an attack.
+context=White has active pieces, but the king remains in the centre and the rook on h1 is not participating.
+accepted=king-safety|secure the king|castle before attacking|complete development and castle
+hints=Ask which white piece is least secure.|Complete development before manufacturing an attack.
+refutation=That plan may matter later, but it ignores White's unfinished king safety and rook connection.
+explanation=White should usually castle before launching operations. Castling is not a ritual: it reduces tactical exposure and connects the rook to future central play.
+principle=Finish coordination before spending tempi on an attack.
