@@ -1,4 +1,4 @@
-.Dd July 29, 2026
+.Dd July 30, 2026
 .Dt ROOK 1
 .Os
 .Sh NAME
@@ -12,6 +12,9 @@
 .Cm rook-mine
 .Op Ar options
 .Ar PGN | -
+.Pp
+.Cm rook-scope
+.Ar file
 .Sh DESCRIPTION
 .Nm
 is a Unix-style chess companion for deliberate study.
@@ -40,13 +43,30 @@ is used by default.
 An external UCI analyser may replace it, or analysis may be disabled explicitly.
 .Pp
 With
-.Fl -board Ar file ,
-a command which redraws the teaching state also atomically refreshes a
-self-contained SVG at
+.Fl -scope Ar file ,
+a command which redraws an active lesson atomically replaces a small
+.Li ROOKSCOPE 1
+snapshot at
 .Ar file .
-The SVG is a view only: it has no command controls and is never read as session
-input.
-A directly opened browser view refreshes itself.
+The C++ producer never reads this file and has no Tcl/Tk dependency.
+.Pp
+The optional standalone
+.Cm rook-scope Ar file
+program runs under
+.Cm wish ,
+polls the snapshot, and draws a fixed XBoard-style classic Tk canvas.
+It is a read-only display with no buttons, menus, text entry, clocks, engine
+bar, or other controls.
+Closing it does not affect the terminal session.
+.Pp
+In a source checkout,
+.Pa scripts/run-with-scope.sh
+starts the scope and then runs
+.Pa scripts/run.sh
+with both processes using the same file.
+The plain
+.Pa scripts/run.sh
+starts only the dependency-free terminal instrument.
 .Pp
 With no
 .Ar command ,
@@ -60,12 +80,13 @@ the program then exits.
 .It Fl -database Ar file
 Load generated, versioned exercises from
 .Ar file .
-.It Fl -board Ar file
-Atomically refresh a standalone SVG board after terminal commands which redraw
-the current view.
+.It Fl -scope Ar file
+Atomically replace a
+.Li ROOKSCOPE 1
+snapshot after terminal commands which redraw an active lesson.
 The value
 .Cm none
-disables SVG output.
+disables scope output.
 .It Fl -state Ar file
 Use
 .Ar file
@@ -96,6 +117,44 @@ Print the program version and exit.
 .It Fl -help
 Print invocation help and exit.
 .El
+.Sh SCOPE PROTOCOL
+The scope file contains exactly four ASCII records in the following order:
+.Bd -literal -offset indent
+ROOKSCOPE	1
+fen	<canonical six-field FEN>
+last	<move-or-dash>
+candidate	<move-or-dash>
+.Ed
+.Pp
+Each record contains exactly one literal tab, displayed above.
+Every record, including the fourth, ends in one LF, and no other records are
+permitted.
+The
+.Li last
+and
+.Li candidate
+values are either one canonical lowercase UCI move, with an optional promotion
+suffix, or a single
+.Cm -
+when no move is present.
+.Pp
+.Nm
+writes a complete snapshot to an exclusive temporary file in the destination
+directory, calls
+.Fn fsync ,
+closes it, atomically renames it over
+.Ar file ,
+and syncs the directory.
+It rejects symbolic-link and non-regular destinations.
+.Pp
+.Cm rook-scope
+is an independent polling consumer.
+Every 250 milliseconds it reads at most 4096 bytes from a regular file and
+validates the complete protocol and FEN.
+A missing, partial, malformed, oversized, or symbolic-link snapshot leaves the
+last valid position on its fixed, non-resizable 348 by 348 canvas.
+The consumer never writes the snapshot or sends commands to
+.Nm .
 .Sh COMMANDS
 .Ss Selection and progression
 .Bl -tag -width Ds
@@ -129,7 +188,7 @@ Start or poll an unrestricted, level-appropriate post-commit MultiPV search.
 .Ss Reasoning and commitment
 .Bl -tag -width Ds
 .It Cm show
-Redraw the terminal teaching state and refresh the separate SVG board.
+Redraw the terminal teaching state and replace the configured scope snapshot.
 .It Cm inspect
 Show the exercise observation without a score.
 .It Cm confidence Ar 0..100
@@ -173,7 +232,8 @@ evidence separately.
 .It Cm engine
 Show analysis availability and the latest post-commit result.
 .It Cm clear
-Clear an ANSI terminal, redraw the teaching state, and refresh the SVG board.
+Clear an ANSI terminal, redraw the teaching state, and replace the configured
+scope snapshot.
 .It Cm quit | exit
 Preserve the session bookmark and exit.
 .It Cm help
@@ -231,17 +291,24 @@ analysed roots per exercise.
 Bound native analysis work per position.
 .El
 .Sh ENVIRONMENT
-.Bl -tag -width ROOK_DATABASE
+.Bl -tag -width ROOK_BUILD_JOBS
 .It Ev ROOK_DATABASE
 Default generated exercise database.
-.It Ev ROOK_BOARD
-Path for the atomically refreshed SVG board.
-SVG output is disabled unless this variable or
-.Fl -board
+.It Ev ROOK_SCOPE
+Path for the atomically replaced scope snapshot.
+Scope output is disabled unless this variable or
+.Fl -scope
 is supplied.
 The value
 .Cm none
 disables it.
+The supplied
+.Pa scripts/run-with-scope.sh
+instead requires a usable path and defaults to
+.Pa .local/board.rook .
+Set this variable rather than passing
+.Fl -scope
+to that wrapper.
 .It Ev ROOK_STATE
 Default learner projection, or
 .Cm none .
@@ -253,6 +320,12 @@ or an external UCI analyser executable.
 When unset, the native analyser is used.
 .It Ev ROOK_BUILD_JOBS
 Parallel job count used by the supplied build script.
+.It Ev ROOK_WISH
+Executable used by
+.Pa scripts/run-with-scope.sh
+to run the optional Tcl/Tk scope.
+The default is
+.Cm wish .
 .It Ev NO_COLOR
 Disable ANSI colour when present.
 .It Ev TERM
@@ -271,6 +344,15 @@ Installed generated exercise database.
 Default learner projection.
 .It Pa progress.tsv.events.jsonl
 Canonical append-only learner, decision-trace, profile, and bookmark events.
+.It Pa .local/board.rook
+Default scope snapshot used by
+.Pa scripts/run-with-scope.sh .
+.It Pa scripts/rook-scope.tcl
+Source-checkout implementation installed as
+.Cm rook-scope .
+.It Pa scripts/run-with-scope.sh
+Source-checkout wrapper which starts the optional scope and the terminal
+instrument over one snapshot path.
 .El
 .Sh EXIT STATUS
 .Bl -tag -width 69
@@ -301,9 +383,22 @@ Run an ANSI-free transcript:
 $ printf 'learn\eninspect\enquit\en' | rook --plain
 .Ed
 .Pp
-Keep a standalone board beside the terminal session:
+Publish a scope snapshot and display it from another shell:
 .Bd -literal -offset indent
-$ rook --board /tmp/rook-board.svg
+$ rook --scope /tmp/rook-board.rook
+$ rook-scope /tmp/rook-board.rook
+.Ed
+.Pp
+Run the paired source-checkout wrapper:
+.Bd -literal -offset indent
+$ ./scripts/run-with-scope.sh
+.Ed
+.Pp
+Select a wrapper scope path and
+.Cm wish
+executable through the environment:
+.Bd -literal -offset indent
+$ ROOK_SCOPE=/tmp/study.rook ROOK_WISH=wish ./scripts/run-with-scope.sh
 .Ed
 .Pp
 Replace native analysis with Stockfish, or disable analysis:

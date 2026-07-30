@@ -3,8 +3,8 @@
 #include "rook/lesson.hpp"
 #include "rook/native_engine.hpp"
 #include "rook/renderer.hpp"
+#include "rook/scope.hpp"
 #include "rook/session.hpp"
-#include "rook/svg_board.hpp"
 #include "rook/text.hpp"
 
 #include <algorithm>
@@ -42,7 +42,7 @@ void usage(std::ostream& output) {
         << "starts an interactive session; commands remain usable through pipes.\n\n"
         << "options:\n"
         << "  --database FILE     mined grandmaster exercise database\n"
-        << "  --board FILE        opt-in live standalone SVG\n"
+        << "  --scope FILE        opt-in ROOKSCOPE snapshot\n"
         << "  --state FILE        learner projection; 'none' is ephemeral\n"
         << "  --engine ENGINE     'native' (default), 'none', or UCI path\n"
         << "  --engine-timeout S  analysis timeout in seconds (default: 30)\n"
@@ -53,7 +53,7 @@ void usage(std::ostream& output) {
         << "examples:\n"
         << "  rook\n"
         << "  rook --one-shot lessons\n"
-        << "  rook --board .rook-board.svg learn\n"
+        << "  rook --scope .rook-scope.rook learn\n"
         << "  printf 'learn\\ninspect\\nhint\\nreveal\\nquit\\n' | rook --plain\n";
 }
 
@@ -154,8 +154,8 @@ int parse_timeout(const std::string_view value) {
 void print_reply(const rook::Reply& reply,
                  const rook::TutorSession& session,
                  const rook::TerminalRenderer& renderer,
-                 const rook::SvgBoardRenderer& board_renderer,
-                 const std::filesystem::path& board_path) {
+                 const rook::ScopeSnapshotWriter& scope_writer,
+                 const std::filesystem::path& scope_path) {
     if (reply.clear) {
         renderer.clear(std::cout);
     }
@@ -167,13 +167,13 @@ void print_reply(const rook::Reply& reply,
     }
     if (reply.redraw) {
         const auto view = session.view();
-        if (!board_path.empty() && view.has_lesson) {
-            board_renderer.write(view, board_path);
+        if (!scope_path.empty() && view.has_lesson) {
+            scope_writer.write(view, scope_path);
         }
         renderer.draw(view, std::cout);
-        if (!board_path.empty() && view.has_lesson) {
-            std::cout << "BOARD      " << board_path.string()
-                      << "  (standalone SVG; refreshes itself)\n\n";
+        if (!scope_path.empty() && view.has_lesson) {
+            std::cout << "SCOPE      " << scope_path.string()
+                      << "  (ROOKSCOPE 1 snapshot)\n\n";
         }
     }
 }
@@ -183,7 +183,7 @@ void print_reply(const rook::Reply& reply,
 int main(const int argc, char** argv) {
     try {
         auto database_path = default_database_path(argv[0]);
-        std::filesystem::path board_path;
+        std::filesystem::path scope_path;
         std::filesystem::path state_path = ".rook-progress.tsv";
         std::string engine_path;
         int engine_timeout = 30;
@@ -200,13 +200,13 @@ int main(const int argc, char** argv) {
             }
             database_path = configured;
         }
-        if (const char* configured = std::getenv("ROOK_BOARD");
+        if (const char* configured = std::getenv("ROOK_SCOPE");
             configured != nullptr && *configured != '\0') {
             if (has_control_byte(configured)) {
-                std::cerr << "rook: ROOK_BOARD contains a control byte\n";
+                std::cerr << "rook: ROOK_SCOPE contains a control byte\n";
                 return 64;
             }
-            board_path = std::string_view(configured) == "none"
+            scope_path = std::string_view(configured) == "none"
                              ? std::filesystem::path{}
                              : std::filesystem::path{configured};
         }
@@ -252,7 +252,7 @@ int main(const int argc, char** argv) {
                 continue;
             }
             if (!end_options &&
-                (argument == "--database" || argument == "--board" ||
+                (argument == "--database" || argument == "--scope" ||
                  argument == "--state" || argument == "--engine" ||
                  argument == "--engine-timeout")) {
                 if (index + 1 >= argc) {
@@ -267,8 +267,8 @@ int main(const int argc, char** argv) {
                 }
                 if (argument == "--database") {
                     database_path = value;
-                } else if (argument == "--board") {
-                    board_path = value == "none" ? std::filesystem::path{}
+                } else if (argument == "--scope") {
+                    scope_path = value == "none" ? std::filesystem::path{}
                                                    : std::filesystem::path{value};
                 } else if (argument == "--state") {
                     state_path = value == "none" ? std::filesystem::path{}
@@ -323,7 +323,7 @@ int main(const int argc, char** argv) {
         }();
         rook::TerminalRenderer renderer{output_is_terminal && !force_plain &&
                                         !no_colour && !dumb_terminal};
-        rook::SvgBoardRenderer board_renderer;
+        rook::ScopeSnapshotWriter scope_writer;
 
         int final_status = 0;
         if (command_parts.empty()) {
@@ -331,26 +331,26 @@ int main(const int argc, char** argv) {
             if (session.view().has_lesson) {
                 std::cout << "RECOVERED  previous tutor session\n";
                 const auto view = session.view();
-                if (!board_path.empty()) {
-                    board_renderer.write(view, board_path);
+                if (!scope_path.empty()) {
+                    scope_writer.write(view, scope_path);
                 }
                 renderer.draw(view, std::cout);
-                if (!board_path.empty()) {
-                    std::cout << "BOARD      " << board_path.string()
-                              << "  (standalone SVG; refreshes itself)\n\n";
+                if (!scope_path.empty()) {
+                    std::cout << "SCOPE      " << scope_path.string()
+                              << "  (ROOKSCOPE 1 snapshot)\n\n";
                 }
             }
         } else {
             const auto reply = session.dispatch(command_text(command_parts));
-            print_reply(reply, session, renderer, board_renderer, board_path);
+            print_reply(reply, session, renderer, scope_writer, scope_path);
             final_status = reply.exit_code;
             if (one_shot && session.view().analysis_requested) {
                 while (session.view().analysis_pending) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(2));
                 }
                 const auto analysis_reply = session.dispatch("engine");
-                print_reply(analysis_reply, session, renderer, board_renderer,
-                            board_path);
+                print_reply(analysis_reply, session, renderer, scope_writer,
+                            scope_path);
                 if (analysis_reply.exit_code != 0) {
                     final_status = analysis_reply.exit_code;
                 }
@@ -372,7 +372,7 @@ int main(const int argc, char** argv) {
                 break;
             }
             const auto reply = session.dispatch(input);
-            print_reply(reply, session, renderer, board_renderer, board_path);
+            print_reply(reply, session, renderer, scope_writer, scope_path);
             if (!input_is_terminal && reply.exit_code != 0) {
                 final_status = reply.exit_code;
             }

@@ -1,8 +1,9 @@
 # ROOK
 
 ROOK is a dependency-free, command-driven chess teaching instrument.  The user
-works only through terminal commands; the board is a separate, self-contained
-SVG which ROOK replaces atomically as the position changes.
+works only through terminal commands.  An optional standalone Tcl/Tk scope can
+show the board by polling a small snapshot which ROOK replaces atomically as the
+position changes.
 
 There are no hard-coded learning sessions.  `rook-mine` turns streamed
 grandmaster PGN into a versioned exercise database, the in-tree chess engine
@@ -29,9 +30,10 @@ CONCEPT     does it match the frozen exercise evidence?
 
 ## QUICK START
 
-ROOK requires a C++20 compiler, POSIX system calls, and `make`.  It does not
-require Stockfish, a GUI toolkit, an SVG library, a database library, or a
-network connection.
+ROOK requires a C++20 compiler, POSIX system calls, and `make`.  The C++ program
+does not require Stockfish, Tcl/Tk, a graphics library, a database library, or a
+network connection.  Tcl/Tk is needed only for the optional `rook-scope`
+display.
 
 ```sh
 git clone https://github.com/njlane314/rook.git
@@ -50,9 +52,15 @@ rook[beginner/...]> move e3g5
 rook[beginner/...]> why
 ```
 
-`scripts/run.sh` writes the board to `.local/board.svg`.  Open that file in a
-browser or SVG viewer once; a directly opened browser view refreshes itself.
-The SVG has no buttons, input fields, or command channel.  All interaction
+`scripts/run.sh` runs the terminal instrument alone.  To add the optional board,
+use:
+
+```sh
+./scripts/run-with-scope.sh
+```
+
+The wrapper starts `rook-scope` with `wish`, then runs ROOK with both processes
+pointing at `.local/board.rook`.  The scope is display-only; all interaction
 continues in the terminal.
 
 ## HOW IT WORKS
@@ -74,10 +82,13 @@ multi-game PGN
                    v                                         v
              runtime exercises                         source metadata
                    |
-        terminal command -> TutorSession -> ViewModel
-                                          /         \
-                                         v           v
-                                terminal text   standalone SVG
+        terminal command -> TutorSession -> ViewModel -> terminal text
+                                             |
+                                             v
+                                     atomic ROOKSCOPE 1
+                                             |
+                                             v
+                                 standalone Tcl/Tk scope
 ```
 
 The runtime never mines PGN or invents answer prose.  Each database position
@@ -91,21 +102,56 @@ its analysis provenance.  Changing an evaluation, accepted root, source field,
 or engine configuration therefore changes the revision recorded with learner
 evidence.
 
-## STANDALONE SVG BOARD
+## CLASSIC SCOPE
 
 The terminal renderer prints the teaching state and question, never a board.
-On every redraw, `SvgBoardRenderer` writes a complete 720 by 856 SVG through a
-same-directory exclusive temporary file, `fsync`, and atomic rename.
+Scope output is opt-in:
 
 ```sh
-rook --board board.svg
-rook --board none              # explicitly disable SVG output
+rook --scope board.rook
+ROOK_SCOPE=board.rook rook
+rook --scope none              # explicitly disable scope output
 ```
 
-The SVG contains all 64 squares, coordinates, letter-marked pieces, the last
-move, and an ungraded candidate ghost.  It has accessible `<title>` and `<desc>`
-metadata, no external fonts or images, and masks exercise identity during blind
-review.  A symbolic-link destination is rejected.
+After each command which redraws an active lesson, `ScopeSnapshotWriter` writes
+the complete state through a same-directory exclusive temporary file, calls
+`fsync`, closes it, atomically renames it over `FILE`, and syncs the directory.
+It rejects symbolic-link and non-regular destinations.  The C++ producer never
+reads this file and has no Tcl/Tk dependency.
+
+`ROOKSCOPE 1` is an exact, four-record, ASCII protocol.  Each separator below is
+one literal tab; all four records are LF-terminated, including the last:
+
+```text
+ROOKSCOPE	1
+fen	<canonical six-field FEN>
+last	<move-or-dash>
+candidate	<move-or-dash>
+```
+
+Each move value is one canonical lowercase UCI move, including an optional
+promotion suffix, or the single byte `-` when absent.  No extra tabs or records
+are permitted.
+
+`rook-scope FILE` is the independent consumer.  It polls the regular file every
+250 ms, accepts at most 4096 bytes, validates the complete protocol and FEN, and
+keeps the last valid position if a read or replacement is incomplete or
+invalid.  It never writes the snapshot or sends commands back to ROOK.
+
+The optional `wish` program draws a fixed, non-resizable, XBoard-style classic
+canvas with embedded bitmap pieces, coordinates, yellow last-move squares, and
+a dashed red candidate.  It has no buttons, menus, clocks, engine bar, text
+entry, or other controls.  Run the two processes directly in separate shells:
+
+```sh
+rook --scope board.rook
+rook-scope board.rook
+```
+
+For a source checkout, `scripts/run-with-scope.sh` performs the same pairing.
+It uses `.local/board.rook` by default; set `ROOK_SCOPE` to select another file
+and `ROOK_WISH` to select another `wish` executable.  Pass ordinary ROOK options
+to the wrapper, but set `ROOK_SCOPE` instead of passing `--scope` to it.
 
 ## NATIVE ENGINE
 
@@ -240,13 +286,14 @@ external UCI output as untrusted.  The main boundaries include:
 - control-byte rejection before terminal output;
 - regular-file and symbolic-link checks;
 - bounded external engine I/O, process groups, cancellation, and timeouts;
-- atomic learner projection, mined database, and SVG replacement.
+- atomic learner projection, mined database, and scope-snapshot replacement;
+- strict, bounded `ROOKSCOPE 1` parsing in the read-only optional consumer.
 
 ## BUILD AND TEST
 
 ```sh
 make                    # rook, rook-mine, probe, and seed database
-make check              # unit, corpus, engine, SVG, shell, style, and smoke
+make check              # unit, corpus, engine, scope, shell, style, and smoke
 make sanitise           # ASan and UBSan build plus the complete checks
 ```
 
@@ -254,8 +301,9 @@ The rule model is covered by perft and special-move tests.  The native engine
 has deterministic, legal-PV, terminal, root-restriction, cancellation, and
 resource-limit tests.  Corpus tests exercise multi-game streaming,
 deduplication, quarantine recovery, round-trip integrity, hostile metadata, and
-depth-zero node-limited fallback.  SVG tests include XML escaping, blind review,
-atomic replacement, and symbolic-link protection.
+depth-zero node-limited fallback.  Scope tests verify exact serialisation,
+atomic replacement, symbolic-link protection, strict consumer validation,
+embedded piece bitmaps, and wrapper launch behaviour.
 
 ## INSTALL
 
@@ -263,12 +311,14 @@ atomic replacement, and symbolic-link protection.
 make install PREFIX=/usr/local
 ```
 
-This installs `rook`, `rook-mine`, `rook-engine-probe`, the generated seed
-database, its data notice, and the manual page.  `DESTDIR` is honoured for
-packaging.  The hard-coded `lessons/` catalogue is not installed.
+This installs `rook`, the optional `rook-scope` Tcl/Tk program, `rook-mine`,
+`rook-engine-probe`, the generated seed database, its data notice, and the
+manual page.  `DESTDIR` is honoured for packaging.  The hard-coded `lessons/`
+catalogue is not installed.
 
-Runtime paths can be selected with `ROOK_DATABASE`, `ROOK_BOARD`, `ROOK_STATE`,
-and `ROOK_ENGINE`.  Command-line options take precedence.
+Runtime paths can be selected with `ROOK_DATABASE`, `ROOK_SCOPE`, `ROOK_STATE`,
+and `ROOK_ENGINE`.  Command-line options take precedence.  `ROOK_WISH` is used
+only by `scripts/run-with-scope.sh`; it is not a C++ runtime dependency.
 
 ## REPOSITORY LAYOUT
 
@@ -279,7 +329,7 @@ tools/rook_mine.cpp streamed corpus builder
 data/seed.pgn       attributed official-broadcast seed
 data/NOTICE.md      corpus source and licence notice
 tests/              dependency-free unit and integration checks
-scripts/            build, run, demo, and engine-probe entry points
+scripts/            build, terminal-run, optional-scope, demo, and probe tools
 docs/DESIGN.md      architecture and learning contract
 man/rook.1          manual page
 ```

@@ -28,5 +28,5 @@ ROOK_DEMO_MOVE="$(awk -F '\t' -v id="$ROOK_DEMO_ID" \
 } | "$PROJECT_DIR/.build/rook" \
       --plain \
       --database "$ROOK_DEMO_DATABASE" \
-      --board "$ROOK_DEMO_DIR/board.svg" \
+      --scope "$ROOK_DEMO_DIR/board.rook" \
       --state "$ROOK_DEMO_DIR/progress.tsv"

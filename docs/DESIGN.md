@@ -33,20 +33,56 @@ The board behaves like the scope on an old instrument:
 ```text
 typed command -> tutor session -> view model -> terminal teaching state
                                       |
-                                      +---------> standalone SVG board
+                                      +---------> atomic ROOKSCOPE 1 file
+                                                        |
+                                                        v
+                                              standalone Tk scope
 ```
 
-The terminal is the only command interface and contains no chessboard.  The SVG
-is deliberately small: a last move, candidate ghost, and one semantic teaching
-overlay are enough.  There are no clocks, menus, engine bars, badges, input
-controls, or dashboard panels.
+The terminal is the only command interface and contains no chessboard.  Scope
+output is disabled by default.  `--scope FILE` or `ROOK_SCOPE=FILE` enables it;
+the value `none` disables it explicitly.  A command which redraws an active
+lesson gives the same `ViewModel` to the terminal renderer and to
+`ScopeSnapshotWriter`.
 
-Both renderers receive the same `ViewModel`.  Neither can change a position,
-exercise, attempt, or schedule.  With `--board FILE`, a terminal command which
-redraws the scope also writes one self-contained SVG and atomically replaces
-`FILE`.  A directly opened SVG refreshes itself, but has no command controls and
-is never command input.  Closing, copying, or replacing a view therefore cannot
-damage a session.
+The producer serialises one complete snapshot, writes it to a same-directory
+exclusive temporary file, syncs and closes that file, renames it over `FILE`,
+then syncs the directory.  The destination must be a regular file or absent;
+symbolic links are rejected.  ROOK never reads the scope file.
+
+`ROOKSCOPE 1` has exactly four ASCII records in this order:
+
+```text
+ROOKSCOPE	1
+fen	<canonical six-field FEN>
+last	<move-or-dash>
+candidate	<move-or-dash>
+```
+
+Each record contains exactly one literal tab, displayed above.  Every record,
+including the fourth, ends in one LF.  There are no extra records.  `last` and
+`candidate` contain either one canonical lowercase UCI move, with an optional
+promotion suffix, or the single byte `-` when absent.
+
+`rook-scope FILE` is a separate Tcl/Tk program run by `wish`.  It polls the
+regular file every 250 ms, reads at most 4096 bytes, validates the complete
+versioned protocol and FEN, and draws only after a valid replacement.  A missing,
+partial, malformed, oversized, or symbolic-link snapshot cannot replace the
+last valid position.  The consumer never writes the file and has no command
+channel back to ROOK.
+
+The scope is deliberately classic and fixed: a non-resizable, 348 by 348
+XBoard-style canvas, embedded monochrome piece bitmaps, coordinates, yellow
+last-move squares, and a dashed red candidate.  There are no clocks, menus,
+engine bars, badges, text fields, buttons, or other controls.
+
+This split keeps Tcl/Tk optional.  The C++20 program is dependency-free and
+does not link or launch Tk.  The installed `rook-scope` program can be started
+independently beside `rook --scope FILE`.  In a source checkout,
+`scripts/run-with-scope.sh` selects `.local/board.rook` by default, starts the
+scope, and then executes `scripts/run.sh` with the same absolute `ROOK_SCOPE`.
+`ROOK_WISH` selects the `wish` executable.  The plain `scripts/run.sh` path
+remains terminal-only.
 
 ## 3. Dependency direction
 
@@ -66,7 +102,10 @@ commands -> TutorSession | curriculum     |
                 NativeEngine   UCI process   none
 
 TutorSession -> ViewModel -> TerminalRenderer
-                           -> SvgBoardRenderer -> atomic file
+                           -> ScopeSnapshotWriter -> atomic ROOKSCOPE 1 file
+                                                          |
+                                                          v
+                                               rook-scope polling reader
 ```
 
 The constraints matter more than the boxes:
@@ -77,7 +116,7 @@ The constraints matter more than the boxes:
 - The legal position has no lesson or rendering concepts.
 - Session handlers return replies and view state; they never print.
 - Only the analysis port is polymorphic.  Domain objects use value semantics.
-- The composition root in `main.cpp` owns database, state, board, streams,
+- The composition root in `main.cpp` owns database, state, scope, streams,
   environment, and analyser selection.
 
 `CommandParser` turns input into a typed `std::variant`.  No command remains an
@@ -313,7 +352,7 @@ inspect      lessons levels level status help
 Free prose is accepted only where the grammar says so and must survive an
 ordinary shell's quoting rules.  Bad invocation is a diagnostic on standard
 error with exit 64.  Stable teaching text goes to standard output; a configured
-SVG is refreshed only when a command redraws that view.
+scope snapshot is replaced only when a command redraws an active lesson.
 
 `help`, `back`, `quit`, and bookmark recovery work with any analyser selection.
 Observation-side commands do no analyser work and should complete well inside
@@ -334,8 +373,12 @@ FEN, external analyser output, and output paths as untrusted data.
   group, and stale-result rejection.
 - Event counters saturate rather than overflow.
 - Projection replacement uses a unique temporary file and atomic rename.
-- SVG replacement uses a same-directory temporary file, flush, and atomic
-  rename; a symbolic-link destination is rejected.
+- Scope publication uses a same-directory exclusive temporary file, `fsync`,
+  close, atomic rename, and directory sync; non-regular and symbolic-link
+  destinations are rejected.
+- The optional consumer accepts only a regular file of at most 4096 bytes with
+  the exact four-record `ROOKSCOPE 1` grammar.  It retains the last valid frame
+  across missing or invalid replacements and never writes session state.
 - One incomplete tail event is recoverable; earlier malformed history is an
   error.
 - Plain output contains no escape sequences and uses a stable line structure;
@@ -356,7 +399,8 @@ an opponent.
 - strict `.rookdb`, streaming PGN, deduplication, and provenance tests;
 - deterministic native-analysis and asynchronous fake-UCI tests;
 - game/PGN and draw-history tests;
-- standalone SVG, escaping, and atomic-replacement tests;
+- exact scope serialisation, atomic replacement, and path-safety tests;
+- strict Tcl protocol, FEN, bitmap, and wrapper-launch tests;
 - scripted command-line transcripts;
 - British-English and naming checks;
 - manual-page lint when `mandoc` is available.
@@ -375,7 +419,7 @@ interface chrome:
 1. Larger licensed and coach-reviewed `.rookdb` catalogues.
 2. Repertoire and opponent databases built by specialised stream filters.
 3. Near- and far-transfer generation validated by a coach.
-4. Further detachable, view-only renderers over the same `ViewModel`.
+4. Further detachable, read-only consumers of the versioned scope protocol.
 5. An indexed projection for large research libraries while retaining the
    versioned interchange database.
 

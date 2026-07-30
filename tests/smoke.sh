@@ -35,18 +35,30 @@ expect_exit() {
   fi
 }
 
+wait_for_file() {
+  local path="$1"
+  local attempt
+  for attempt in {1..100}; do
+    if [[ -f "$path" ]]; then
+      return 0
+    fi
+    sleep 0.02
+  done
+  fail "timed out waiting for $path"
+}
+
 test -x "$ROOK_BIN"
 test -x "$ROOK_MINER"
 test -f "$ROOK_DATABASE"
 
 "$ROOK_BIN" --help >"$ROOK_TEST_DIR/help.out"
 grep -Fq -- '--database FILE' "$ROOK_TEST_DIR/help.out"
-grep -Fq -- '--board FILE' "$ROOK_TEST_DIR/help.out"
+grep -Fq -- '--scope FILE' "$ROOK_TEST_DIR/help.out"
 grep -Fq "'native' (default)" "$ROOK_TEST_DIR/help.out"
 "$ROOK_BIN" --version | grep -Fxq 'rook 1.0.0'
 expect_exit 64 unknown-option "$ROOK_BIN" --unknown
 
-"$ROOK_BIN" --plain --database "$ROOK_DATABASE" --state none --board none \
+"$ROOK_BIN" --plain --database "$ROOK_DATABASE" --state none --scope none \
   --one-shot lessons >"$ROOK_TEST_DIR/lessons.out"
 grep -Fq 'Praggnanandhaa R - Firouzja, Alireza' \
   "$ROOK_TEST_DIR/lessons.out"
@@ -62,9 +74,9 @@ sed 's/Praggnanandhaa%20R/Caller%20Shadow/g' "$ROOK_DATABASE" \
   >"$ROOK_IMPLICIT_CWD/.build/grandmasters.rookdb"
 grep -Fq 'Caller%20Shadow' \
   "$ROOK_IMPLICIT_CWD/.build/grandmasters.rookdb"
-printf 'keep this file\n' >"$ROOK_IMPLICIT_CWD/.rook-board.svg"
+printf 'keep this file\n' >"$ROOK_IMPLICIT_CWD/.rook-scope.rook"
 (
-  unset ROOK_DATABASE ROOK_BOARD
+  unset ROOK_DATABASE ROOK_SCOPE
   cd "$ROOK_IMPLICIT_CWD"
   "$ROOK_BIN" --plain --state none --one-shot lessons
 ) >"$ROOK_TEST_DIR/implicit.out"
@@ -73,16 +85,16 @@ if grep -Fq 'Caller Shadow' "$ROOK_TEST_DIR/implicit.out"; then
   fail 'caller-CWD database shadowed executable-relative data'
 fi
 (
-  unset ROOK_DATABASE ROOK_BOARD
+  unset ROOK_DATABASE ROOK_SCOPE
   cd "$ROOK_IMPLICIT_CWD"
   "$ROOK_BIN" --plain --state none --one-shot learn
-) >"$ROOK_TEST_DIR/no-implicit-board.out"
-grep -Fxq 'keep this file' "$ROOK_IMPLICIT_CWD/.rook-board.svg"
-if grep -Fq 'BOARD      ' "$ROOK_TEST_DIR/no-implicit-board.out"; then
-  fail 'SVG output was enabled without --board or ROOK_BOARD'
+) >"$ROOK_TEST_DIR/no-implicit-scope.out"
+grep -Fxq 'keep this file' "$ROOK_IMPLICIT_CWD/.rook-scope.rook"
+if grep -Fq 'SCOPE      ' "$ROOK_TEST_DIR/no-implicit-scope.out"; then
+  fail 'scope output was enabled without --scope or ROOK_SCOPE'
 fi
 
-"$ROOK_BIN" --plain --database "$ROOK_DATABASE" --state none --board none \
+"$ROOK_BIN" --plain --database "$ROOK_DATABASE" --state none --scope none \
   --one-shot levels >"$ROOK_TEST_DIR/levels.out"
 grep -Fq 'grandmaster' "$ROOK_TEST_DIR/levels.out"
 
@@ -96,15 +108,37 @@ ROOK_MOVE="$(awk -F '\t' -v id="$ROOK_ID" \
 [[ "$ROOK_ID" == gm-* ]]
 [[ "$ROOK_MOVE" =~ ^[a-h][1-8][a-h][1-8][qrbn]?$ ]]
 
-ROOK_CANDIDATE_BOARD="$ROOK_TEST_DIR/candidate.svg"
+ROOK_CANDIDATE_SCOPE="$ROOK_TEST_DIR/candidate.rook"
 printf 'study %s\ncandidate %s\nquit\n' "$ROOK_ID" "$ROOK_MOVE" | \
   "$ROOK_BIN" --plain --database "$ROOK_DATABASE" --state none \
-    --board "$ROOK_CANDIDATE_BOARD" >"$ROOK_TEST_DIR/candidate.out"
-test -f "$ROOK_CANDIDATE_BOARD"
-grep -Fq 'data-overlay="candidate"' "$ROOK_CANDIDATE_BOARD"
-grep -Fq 'candidate-ghost' "$ROOK_CANDIDATE_BOARD"
+    --scope "$ROOK_CANDIDATE_SCOPE" >"$ROOK_TEST_DIR/candidate.out"
+test -f "$ROOK_CANDIDATE_SCOPE"
+grep -Fxq $'ROOKSCOPE\t1' "$ROOK_CANDIDATE_SCOPE"
+grep -Eq $'^fen\t[^[:cntrl:]]+$' "$ROOK_CANDIDATE_SCOPE"
+grep -Eq $'^last\t(-|[a-h][1-8][a-h][1-8][qrbn]?)$' \
+  "$ROOK_CANDIDATE_SCOPE"
+grep -Fxq $'candidate\t'"$ROOK_MOVE" "$ROOK_CANDIDATE_SCOPE"
+[[ "$(wc -l <"$ROOK_CANDIDATE_SCOPE")" -eq 4 ]]
 
-ROOK_BOARD="$ROOK_TEST_DIR/board.svg"
+ROOK_ENV_SCOPE="$ROOK_TEST_DIR/environment.rook"
+ROOK_CLI_SCOPE="$ROOK_TEST_DIR/command-line.rook"
+ROOK_SCOPE="$ROOK_ENV_SCOPE" \
+  "$ROOK_BIN" --plain --database "$ROOK_DATABASE" --state none \
+    --scope "$ROOK_CLI_SCOPE" --one-shot learn \
+    >"$ROOK_TEST_DIR/scope-precedence.out"
+test ! -e "$ROOK_ENV_SCOPE"
+test -f "$ROOK_CLI_SCOPE"
+printf 'preserve disabled scope\n' >"$ROOK_ENV_SCOPE"
+ROOK_SCOPE="$ROOK_ENV_SCOPE" \
+  "$ROOK_BIN" --plain --database "$ROOK_DATABASE" --state none \
+    --scope none --one-shot learn \
+    >"$ROOK_TEST_DIR/scope-disabled.out"
+grep -Fxq 'preserve disabled scope' "$ROOK_ENV_SCOPE"
+if grep -Fq 'SCOPE      ' "$ROOK_TEST_DIR/scope-disabled.out"; then
+  fail '--scope none did not override ROOK_SCOPE'
+fi
+
+ROOK_SCOPE_FILE="$ROOK_TEST_DIR/scope.rook"
 {
   printf 'study %s\n' "$ROOK_ID"
   printf 'inspect\n'
@@ -113,7 +147,7 @@ ROOK_BOARD="$ROOK_TEST_DIR/board.svg"
   printf 'move %s\n' "$ROOK_MOVE"
   printf 'why\nsource\nengine\nremember\nstatus\nquit\n'
 } | "$ROOK_BIN" --plain --database "$ROOK_DATABASE" --state none \
-      --board "$ROOK_BOARD" >"$ROOK_TEST_DIR/session.out" \
+      --scope "$ROOK_SCOPE_FILE" >"$ROOK_TEST_DIR/session.out" \
       2>"$ROOK_TEST_DIR/session.err"
 grep -Fq 'OBJECTIVE   analysis pending' "$ROOK_TEST_DIR/session.out"
 grep -Fq 'CONCEPT     demonstrated' "$ROOK_TEST_DIR/session.out"
@@ -122,27 +156,29 @@ grep -Fq 'CONTENT     rookdb version 1' "$ROOK_TEST_DIR/session.out"
 grep -Fq 'ASSESSMENT  frozen native search' "$ROOK_TEST_DIR/session.out"
 grep -Fq 'creativecommons.org/licenses/by-sa/4.0' \
   "$ROOK_TEST_DIR/session.out"
-grep -Fq "BOARD      $ROOK_BOARD" "$ROOK_TEST_DIR/session.out"
-if grep -Fq '+---' "$ROOK_TEST_DIR/session.out" || \
-   grep -Fq '<svg' "$ROOK_TEST_DIR/session.out"; then
+grep -Fq "SCOPE      $ROOK_SCOPE_FILE" "$ROOK_TEST_DIR/session.out"
+if grep -Fq '+---' "$ROOK_TEST_DIR/session.out"; then
   fail 'the terminal output contains an embedded chess board'
 fi
 
-test -f "$ROOK_BOARD"
-grep -Fq '<svg xmlns="http://www.w3.org/2000/svg"' "$ROOK_BOARD"
-[[ "$(grep -c '<rect class="square ' "$ROOK_BOARD")" -eq 64 ]]
-[[ "$(grep -c 'data-overlay="last-move"' "$ROOK_BOARD")" -eq 2 ]]
-grep -Fq 'window["setTimeout"]' "$ROOK_BOARD"
-if command -v xmllint >/dev/null 2>&1; then
-  xmllint --noout "$ROOK_BOARD"
+test -f "$ROOK_SCOPE_FILE"
+grep -Fxq $'ROOKSCOPE\t1' "$ROOK_SCOPE_FILE"
+grep -Eq $'^fen\t[^[:cntrl:]]+$' "$ROOK_SCOPE_FILE"
+grep -Eq $'^last\t(-|[a-h][1-8][a-h][1-8][qrbn]?)$' "$ROOK_SCOPE_FILE"
+grep -Eq $'^candidate\t(-|[a-h][1-8][a-h][1-8][qrbn]?)$' \
+  "$ROOK_SCOPE_FILE"
+[[ "$(wc -l <"$ROOK_SCOPE_FILE")" -eq 4 ]]
+if command -v tclsh >/dev/null 2>&1; then
+  tclsh "$PROJECT_DIR/scripts/rook-scope.tcl" \
+    --validate "$ROOK_SCOPE_FILE" | grep -Fxq 'ROOKSCOPE 1: valid'
 fi
 
-"$ROOK_BIN" --plain --database "$ROOK_DATABASE" --state none --board none \
+"$ROOK_BIN" --plain --database "$ROOK_DATABASE" --state none --scope none \
   --engine none --one-shot engine >"$ROOK_TEST_DIR/no-engine.out"
 grep -Fq 'CHESS TRUTH  none' "$ROOK_TEST_DIR/no-engine.out"
 grep -Fq 'STATUS       not connected' "$ROOK_TEST_DIR/no-engine.out"
 ROOK_ENGINE=native "$ROOK_BIN" --plain --database "$ROOK_DATABASE" \
-  --state none --board none --one-shot engine \
+  --state none --scope none --one-shot engine \
   >"$ROOK_TEST_DIR/native-env.out"
 grep -Fq 'CHESS TRUTH  ROOK Native Engine 1' \
   "$ROOK_TEST_DIR/native-env.out"
@@ -150,18 +186,18 @@ grep -Fq 'CHESS TRUTH  ROOK Native Engine 1' \
 ROOK_STATE="$ROOK_TEST_DIR/progress.tsv"
 printf 'study %s\nmove %s\nquit\n' "$ROOK_ID" "$ROOK_MOVE" | \
   "$ROOK_BIN" --plain --database "$ROOK_DATABASE" --state "$ROOK_STATE" \
-    --board "$ROOK_TEST_DIR/persistent.svg" \
+    --scope "$ROOK_TEST_DIR/persistent.rook" \
     >"$ROOK_TEST_DIR/persistent-first.out"
 test -s "$ROOK_STATE.events.jsonl"
 printf 'quit\n' | "$ROOK_BIN" --plain --database "$ROOK_DATABASE" \
-  --state "$ROOK_STATE" --board "$ROOK_TEST_DIR/persistent.svg" \
+  --state "$ROOK_STATE" --scope "$ROOK_TEST_DIR/persistent.rook" \
   >"$ROOK_TEST_DIR/recovered.out"
 grep -Fq 'RECOVERED  previous tutor session' "$ROOK_TEST_DIR/recovered.out"
 
 ROOK_READ_ONLY="$ROOK_TEST_DIR/read-only.rookdb"
 cp -- "$ROOK_DATABASE" "$ROOK_READ_ONLY"
 chmod 0444 "$ROOK_READ_ONLY"
-"$ROOK_BIN" --plain --database "$ROOK_READ_ONLY" --state none --board none \
+"$ROOK_BIN" --plain --database "$ROOK_READ_ONLY" --state none --scope none \
   --one-shot lessons >/dev/null
 
 ROOK_MINE_COMMON=(
@@ -180,7 +216,7 @@ cmp "$ROOK_TEST_DIR/mined-file.rookdb" "$ROOK_TEST_DIR/mined-stdin.rookdb"
 grep -Fq $'search\t' "$ROOK_TEST_DIR/mined-file.rookdb"
 grep -Fq 'ROOK%20Native%20Engine%201' "$ROOK_TEST_DIR/mined-file.rookdb"
 "$ROOK_BIN" --plain --database "$ROOK_TEST_DIR/mined-file.rookdb" \
-  --state none --board none --one-shot lessons >/dev/null
+  --state none --scope none --one-shot lessons >/dev/null
 
 "$ROOK_MINER" --nodes 1 --depth 1 --multi-pv 1 --min-ply 12 \
   --max-ply 13 --max-positions 1 \
@@ -206,20 +242,21 @@ test -L "$ROOK_TEST_DIR/mined-link.rookdb"
 
 ln -s "$ROOK_DATABASE" "$ROOK_TEST_DIR/database-link.rookdb"
 expect_exit 1 database-symlink "$ROOK_BIN" --plain \
-  --database "$ROOK_TEST_DIR/database-link.rookdb" --state none --board none \
+  --database "$ROOK_TEST_DIR/database-link.rookdb" --state none --scope none \
   --one-shot lessons
 
-printf 'protected board\n' >"$ROOK_TEST_DIR/protected-board.txt"
-ln -s protected-board.txt "$ROOK_TEST_DIR/board-link.svg"
-expect_exit 1 board-symlink "$ROOK_BIN" --plain --database "$ROOK_DATABASE" \
-  --state none --board "$ROOK_TEST_DIR/board-link.svg" --one-shot study \
+printf 'protected scope\n' >"$ROOK_TEST_DIR/protected-scope.txt"
+ln -s protected-scope.txt "$ROOK_TEST_DIR/scope-link.rook"
+expect_exit 1 scope-symlink "$ROOK_BIN" --plain --database "$ROOK_DATABASE" \
+  --state none --scope "$ROOK_TEST_DIR/scope-link.rook" --one-shot study \
   "$ROOK_ID"
-grep -Fxq 'protected board' "$ROOK_TEST_DIR/protected-board.txt"
+grep -Fxq 'protected scope' "$ROOK_TEST_DIR/protected-scope.txt"
+test -L "$ROOK_TEST_DIR/scope-link.rook"
 
-for ROOK_VARIABLE in ROOK_DATABASE ROOK_BOARD ROOK_STATE ROOK_ENGINE; do
+for ROOK_VARIABLE in ROOK_DATABASE ROOK_SCOPE ROOK_STATE ROOK_ENGINE; do
   expect_exit 64 "hostile-$ROOK_VARIABLE" env \
     "$ROOK_VARIABLE=bad"$'\e[2J' "$ROOK_BIN" --plain \
-    --database "$ROOK_DATABASE" --state none --board none --one-shot lessons
+    --database "$ROOK_DATABASE" --state none --scope none --one-shot lessons
 done
 expect_exit 1 hostile-miner "$ROOK_MINER" --source $'bad\e[2J' \
   --output "$ROOK_TEST_DIR/hostile.rookdb" "$PROJECT_DIR/data/seed.pgn"
@@ -229,23 +266,99 @@ make -s -C "$PROJECT_DIR" BUILD_DIR="$ROOK_BUILD_DIR" \
   DESTDIR="$ROOK_INSTALL_ROOT" PREFIX=/usr/local install
 test -x "$ROOK_INSTALL_ROOT/usr/local/bin/rook"
 test -x "$ROOK_INSTALL_ROOT/usr/local/bin/rook-mine"
+test -x "$ROOK_INSTALL_ROOT/usr/local/bin/rook-scope"
 test -f "$ROOK_INSTALL_ROOT/usr/local/share/rook/data/grandmasters.rookdb"
 test -f "$ROOK_INSTALL_ROOT/usr/local/share/rook/data/NOTICE.md"
 if test -d "$ROOK_INSTALL_ROOT/usr/local/share/rook/lessons"; then
   fail 'install contains the removed hard-coded lesson bundle'
 fi
+if command -v tclsh >/dev/null 2>&1; then
+  tclsh "$ROOK_INSTALL_ROOT/usr/local/bin/rook-scope" --self-test \
+    | grep -Fxq 'rook-scope: static checks passed'
+fi
 mkdir -p "$ROOK_TEST_DIR/installed-cwd"
 (
   cd "$ROOK_TEST_DIR/installed-cwd"
   PATH="$ROOK_INSTALL_ROOT/usr/local/bin:$PATH" \
-    rook --plain --state none --board none --one-shot lessons
+    rook --plain --state none --scope none --one-shot lessons
 ) >"$ROOK_TEST_DIR/installed.out"
 grep -Fq 'Carlsen, Magnus' "$ROOK_TEST_DIR/installed.out"
 
 ROOK_RUN_BIN="$ROOK_BIN" ROOK_DATABASE="$ROOK_DATABASE" \
   ROOK_LOCAL_DIR="$ROOK_TEST_DIR/run-local" \
-  "$PROJECT_DIR/scripts/run.sh" --plain --state none --board none \
+  "$PROJECT_DIR/scripts/run.sh" --plain --state none --scope none \
   --one-shot lessons >"$ROOK_TEST_DIR/run-script.out"
 grep -Fq 'Praggnanandhaa R' "$ROOK_TEST_DIR/run-script.out"
+
+ROOK_PLAIN_DIR="$ROOK_TEST_DIR/plain-run"
+ROOK_RUN_BIN="$ROOK_BIN" ROOK_DATABASE="$ROOK_DATABASE" ROOK_STATE=none \
+  ROOK_LOCAL_DIR="$ROOK_PLAIN_DIR" \
+  "$PROJECT_DIR/scripts/run.sh" --plain --one-shot learn \
+  >"$ROOK_TEST_DIR/plain-run.out"
+test ! -e "$ROOK_PLAIN_DIR/board.rook"
+if grep -Fq 'SCOPE      ' "$ROOK_TEST_DIR/plain-run.out"; then
+  fail 'terminal-only launcher enabled the optional scope'
+fi
+
+ROOK_SCOPE_RUN_DIR="$ROOK_TEST_DIR/run-with-scope"
+ROOK_WISH_MARKER="$ROOK_TEST_DIR/fake-wish.txt"
+SECONDS=0
+ROOK_WISH_MARKER="$ROOK_WISH_MARKER" \
+  ROOK_WISH_HOLD_SECONDS=4 \
+  ROOK_WISH="$PROJECT_DIR/tests/fake-wish.sh" \
+  ROOK_RUN_BIN="$ROOK_BIN" ROOK_DATABASE="$ROOK_DATABASE" ROOK_STATE=none \
+  ROOK_LOCAL_DIR="$ROOK_SCOPE_RUN_DIR" \
+  "$PROJECT_DIR/scripts/run-with-scope.sh" --plain --one-shot learn \
+  | cat >"$ROOK_TEST_DIR/run-with-scope.out"
+if [[ "$SECONDS" -ge 3 ]]; then
+  fail 'detached scope process retained the tutor output pipe'
+fi
+wait_for_file "$ROOK_WISH_MARKER"
+ROOK_SCOPE_RUN_DIR_RESOLVED="$(
+  CDPATH='' cd -- "$ROOK_SCOPE_RUN_DIR" && pwd
+)"
+grep -Fxq "$PROJECT_DIR/scripts/rook-scope.tcl" "$ROOK_WISH_MARKER"
+grep -Fxq "$ROOK_SCOPE_RUN_DIR_RESOLVED/board.rook" "$ROOK_WISH_MARKER"
+[[ "$(wc -l <"$ROOK_WISH_MARKER")" -eq 2 ]]
+test -f "$ROOK_SCOPE_RUN_DIR/board.rook"
+grep -Fxq $'ROOKSCOPE\t1' "$ROOK_SCOPE_RUN_DIR/board.rook"
+grep -Fq "SCOPE      $ROOK_SCOPE_RUN_DIR_RESOLVED/board.rook" \
+  "$ROOK_TEST_DIR/run-with-scope.out"
+
+ROOK_CUSTOM_SCOPE_DIR="$ROOK_TEST_DIR/custom-scope"
+mkdir -p "$ROOK_CUSTOM_SCOPE_DIR"
+ROOK_CUSTOM_SCOPE="$ROOK_CUSTOM_SCOPE_DIR/board with spaces.rook"
+ROOK_CUSTOM_WISH_MARKER="$ROOK_TEST_DIR/custom-wish.txt"
+ROOK_WISH_MARKER="$ROOK_CUSTOM_WISH_MARKER" \
+  ROOK_WISH="$PROJECT_DIR/tests/fake-wish.sh" \
+  ROOK_SCOPE="$ROOK_CUSTOM_SCOPE" \
+  ROOK_RUN_BIN="$ROOK_BIN" ROOK_DATABASE="$ROOK_DATABASE" ROOK_STATE=none \
+  ROOK_LOCAL_DIR="$ROOK_CUSTOM_SCOPE_DIR" \
+  "$PROJECT_DIR/scripts/run-with-scope.sh" --plain --one-shot learn \
+  >"$ROOK_TEST_DIR/custom-scope.out"
+wait_for_file "$ROOK_CUSTOM_WISH_MARKER"
+ROOK_CUSTOM_SCOPE_DIR_RESOLVED="$(
+  CDPATH='' cd -- "$ROOK_CUSTOM_SCOPE_DIR" && pwd
+)"
+grep -Fxq "$ROOK_CUSTOM_SCOPE_DIR_RESOLVED/board with spaces.rook" \
+  "$ROOK_CUSTOM_WISH_MARKER"
+test -f "$ROOK_CUSTOM_SCOPE"
+
+expect_exit 69 missing-wish env \
+  ROOK_WISH="$ROOK_TEST_DIR/no-such-wish" \
+  ROOK_RUN_BIN="$ROOK_BIN" ROOK_DATABASE="$ROOK_DATABASE" ROOK_STATE=none \
+  ROOK_LOCAL_DIR="$ROOK_TEST_DIR/missing-wish" \
+  "$PROJECT_DIR/scripts/run-with-scope.sh" --plain --one-shot lessons
+expect_exit 64 launcher-scope-option env \
+  ROOK_WISH=/usr/bin/true \
+  ROOK_RUN_BIN="$ROOK_BIN" ROOK_DATABASE="$ROOK_DATABASE" ROOK_STATE=none \
+  ROOK_LOCAL_DIR="$ROOK_TEST_DIR/rejected-scope-option" \
+  "$PROJECT_DIR/scripts/run-with-scope.sh" --plain --scope any.rook \
+  --one-shot lessons
+expect_exit 64 disabled-launcher-scope env ROOK_SCOPE=none \
+  ROOK_WISH=/usr/bin/true \
+  ROOK_RUN_BIN="$ROOK_BIN" ROOK_DATABASE="$ROOK_DATABASE" ROOK_STATE=none \
+  ROOK_LOCAL_DIR="$ROOK_TEST_DIR/disabled-scope" \
+  "$PROJECT_DIR/scripts/run-with-scope.sh" --plain --one-shot lessons
 
 printf 'smoke checks passed\n'

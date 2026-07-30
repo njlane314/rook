@@ -38,7 +38,7 @@ ANALYSER_TEST := $(BUILD_DIR)/analyser_test
 GAME_TEST := $(BUILD_DIR)/game_test
 CORPUS_TEST := $(BUILD_DIR)/corpus_test
 NATIVE_ENGINE_TEST := $(BUILD_DIR)/native_engine_test
-SVG_BOARD_TEST := $(BUILD_DIR)/svg_board_test
+SCOPE_TEST := $(BUILD_DIR)/scope_test
 
 UNIT_TESTS := \
 	$(COMMAND_TEST) \
@@ -48,7 +48,7 @@ UNIT_TESTS := \
 	$(ANALYSER_TEST) \
 	$(CORPUS_TEST) \
 	$(NATIVE_ENGINE_TEST) \
-	$(SVG_BOARD_TEST)
+	$(SCOPE_TEST)
 ifneq ($(wildcard tests/game_test.cpp),)
 UNIT_TESTS += $(GAME_TEST)
 endif
@@ -59,7 +59,7 @@ DATADIR ?= $(PREFIX)/share
 MANDIR ?= $(DATADIR)/man
 DESTDIR ?=
 
-.PHONY: all check test check-shell check-style install clean sanitise
+.PHONY: all check test check-shell check-scope-viewer check-style install clean sanitise
 
 all: $(TARGET) $(ENGINE_PROBE) $(CORPUS_MINER) $(SEED_DATABASE)
 
@@ -109,10 +109,10 @@ $(CORPUS_TEST): tests/corpus_test.cpp $(BUILD_DIR)/corpus.o $(BUILD_DIR)/game.o 
 $(NATIVE_ENGINE_TEST): tests/native_engine_test.cpp $(BUILD_DIR)/native_engine.o $(BUILD_DIR)/position.o
 	$(CXX) $(CPPFLAGS) $(ROOK_CXXFLAGS) $(CXXFLAGS) $(THREAD_FLAGS) $^ $(LDFLAGS) $(LDLIBS) -o $@
 
-$(SVG_BOARD_TEST): tests/svg_board_test.cpp $(BUILD_DIR)/svg_board.o $(BUILD_DIR)/position.o
+$(SCOPE_TEST): tests/scope_test.cpp $(BUILD_DIR)/scope.o $(BUILD_DIR)/position.o
 	$(CXX) $(CPPFLAGS) $(ROOK_CXXFLAGS) $(CXXFLAGS) $(THREAD_FLAGS) $^ $(LDFLAGS) $(LDLIBS) -o $@
 
-check: $(TARGET) $(ENGINE_PROBE) $(CORPUS_MINER) $(SEED_DATABASE) $(UNIT_TESTS) check-shell check-style
+check: $(TARGET) $(ENGINE_PROBE) $(CORPUS_MINER) $(SEED_DATABASE) $(UNIT_TESTS) check-shell check-scope-viewer check-style
 	$(COMMAND_TEST)
 	$(POSITION_TEST)
 	$(LEARNER_TEST)
@@ -120,7 +120,7 @@ check: $(TARGET) $(ENGINE_PROBE) $(CORPUS_MINER) $(SEED_DATABASE) $(UNIT_TESTS) 
 	$(ANALYSER_TEST) ./tests/fake-uci.sh
 	$(CORPUS_TEST)
 	$(NATIVE_ENGINE_TEST)
-	$(SVG_BOARD_TEST)
+	$(SCOPE_TEST)
 	./tests/probe.sh $(ENGINE_PROBE) ./tests/fake-uci.sh
 ifneq ($(wildcard tests/game_test.cpp),)
 	$(GAME_TEST)
@@ -132,6 +132,9 @@ test: check
 check-shell:
 	@for script in scripts/*.sh tests/*.sh; do bash -n "$$script"; done
 
+check-scope-viewer:
+	./tests/scope_viewer.sh
+
 check-style:
 	./tests/style.sh
 	@if command -v mandoc >/dev/null 2>&1 && test -f man/rook.1; then mandoc -T lint man/rook.1; fi
@@ -141,9 +144,10 @@ sanitise:
 		CXXFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined' \
 		LDFLAGS='-fsanitize=address,undefined' check
 
-install: $(TARGET) $(ENGINE_PROBE) $(CORPUS_MINER) $(SEED_DATABASE)
+install: $(TARGET) $(ENGINE_PROBE) $(CORPUS_MINER) $(SEED_DATABASE) scripts/rook-scope.tcl
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(DATADIR)/rook/data
 	install -m 0755 $(TARGET) $(DESTDIR)$(BINDIR)/rook
+	install -m 0755 scripts/rook-scope.tcl $(DESTDIR)$(BINDIR)/rook-scope
 	install -m 0755 $(ENGINE_PROBE) $(DESTDIR)$(BINDIR)/rook-engine-probe
 	install -m 0755 $(CORPUS_MINER) $(DESTDIR)$(BINDIR)/rook-mine
 	install -m 0644 $(SEED_DATABASE) $(DESTDIR)$(DATADIR)/rook/data/grandmasters.rookdb
